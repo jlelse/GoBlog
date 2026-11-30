@@ -114,6 +114,7 @@ func TestDemoPluginUISummaryAndExec(t *testing.T) {
 
 	require.NoError(t, app.initConfig(false))
 	require.NoError(t, app.initPlugins())
+	app.pluginWG.Wait()
 
 	// Verify UISummary modifies document
 	summaryPlugins := app.getPlugins(pluginUISummaryType)

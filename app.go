@@ -97,6 +97,7 @@ type goBlog struct {
 	// Plugins
 	pluginHost   *plugins.PluginHost
 	pluginRoutes []plugintypes.Route
+	pluginWG     sync.WaitGroup
 	// Profile image
 	profileImageHashString string
 	profileImageHashGroup  *sync.Once

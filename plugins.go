@@ -109,7 +109,9 @@ func callPluginAsync[T any](a *goBlog, pluginType string, plugins []any, f func(
 		if !ok {
 			continue
 		}
+		a.pluginWG.Add(1)
 		go func(plugin T, index int) {
+			defer a.pluginWG.Done()
 			defer func() {
 				if r := recover(); r != nil {
 					a.logPluginPanic(pluginType, index, r)
