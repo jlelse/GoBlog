@@ -42,6 +42,27 @@ func Test_cdnCacheableType(t *testing.T) {
 	}
 }
 
+func Test_addCDNCacheableFileHeader(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		fileName string
+		want     string
+	}{
+		{name: "css", fileName: "styles.css", want: cdnCacheableAsset},
+		{name: "js", fileName: "app.js", want: cdnCacheableAsset},
+		{name: "text", fileName: "robots.txt", want: cdnCacheableText},
+		{name: "image", fileName: "photo.jpg", want: cdnCacheableImage},
+		{name: "xml", fileName: "sitemap.xml", want: cdnCacheableXML},
+		{name: "unknown", fileName: "file.bin", want: cdnCacheableAsset},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			header := make(http.Header)
+			addCDNCacheableFileHeader(header, tc.fileName)
+			assert.Equal(t, tc.want, header.Get(cdnCacheableHeader))
+		})
+	}
+}
+
 func TestPublicRoutesCDNCache(t *testing.T) {
 	app := &goBlog{cfg: createDefaultTestConfig(t)}
 	app.cfg.Blogs = map[string]*configBlog{
@@ -105,7 +126,6 @@ func TestPublicRoutesCDNCache(t *testing.T) {
 		{name: "profile image", path: "/profile.png", marker: cdnCacheableImage},
 		{name: "compiled css asset", path: compiledAssetPath, marker: cdnCacheableAsset},
 		{name: "compiled js asset", path: compiledJSAssetPath, marker: cdnCacheableAsset},
-		{name: "static file", path: "/abc.txt", marker: cdnCacheableText},
 		{name: "leaflet asset", path: "/-/leaflet/leaflet.js", marker: cdnCacheableAsset},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
