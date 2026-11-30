@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"io/fs"
+	"mime"
 	"net/http"
 	"path"
 	"strings"
@@ -18,16 +19,18 @@ func (a *goBlog) serveFs(f fs.FS, basePath string) http.HandlerFunc {
 			a.serve404(w, r)
 			return
 		}
-		switch path.Ext(fileName) {
+		switch ext := path.Ext(fileName); ext {
 		case ".js":
 			w.Header().Set(contentType, contenttype.JSUTF8)
-			_, _ = io.Copy(w, file)
 		case ".css":
 			w.Header().Set(contentType, contenttype.CSSUTF8)
-			_, _ = io.Copy(w, file)
 		default:
-			_, _ = io.Copy(w, file)
+			if ct := mime.TypeByExtension(ext); ct != "" {
+				w.Header().Set(contentType, ct)
+			}
 		}
+		addCDNCacheableFileHeader(w.Header(), fileName)
+		_, _ = io.Copy(w, file)
 		_ = file.Close()
 	}
 }

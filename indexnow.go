@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/gophertools/requests/v2"
+	"go.goblog.app/app/pkgs/contenttype"
 )
 
 // Implement support for the IndexNow protocol
@@ -40,6 +41,7 @@ func (a *goBlog) indexNowEnabled() bool {
 }
 
 func (a *goBlog) serveIndexNow(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set(contentType, contenttype.TextUTF8)
 	_, _ = w.Write(a.indexNowKey())
 }
 

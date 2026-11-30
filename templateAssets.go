@@ -82,9 +82,16 @@ func (a *goBlog) compileAsset(name string, read io.Reader) error {
 	// File name and base64 hash
 	sum := sha256.Sum256(body)
 	compiledFileName := hex.EncodeToString(sum[:]) + ext
+	assetContentType := mime.TypeByExtension(ext)
+	switch ext {
+	case ".js":
+		assetContentType = contenttype.JS
+	case ".css":
+		assetContentType = contenttype.CSS
+	}
 	// Save file
 	a.assetFiles[compiledFileName] = &assetFile{
-		contentType:  mime.TypeByExtension(ext),
+		contentType:  assetContentType,
 		body:         body,
 		sha256base64: base64.StdEncoding.EncodeToString(sum[:]),
 	}
@@ -140,7 +147,12 @@ func (a *goBlog) serveAsset(w http.ResponseWriter, r *http.Request) {
 
 func (*goBlog) serveAssetFile(w http.ResponseWriter, af *assetFile) {
 	w.Header().Set(cacheControl, "public,max-age=31536000,immutable")
-	w.Header().Set(contentType, af.contentType+contenttype.CharsetUtf8Suffix)
+	assetContentType := af.contentType
+	if !strings.Contains(assetContentType, "charset=") {
+		assetContentType += contenttype.CharsetUtf8Suffix
+	}
+	w.Header().Set(contentType, assetContentType)
+	addCDNCacheableHeader(w.Header(), assetContentType)
 	_, _ = w.Write(af.body)
 }
 

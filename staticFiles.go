@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"go.goblog.app/app/pkgs/contenttype"
 )
 
 const staticFolder = "static"
@@ -40,5 +42,12 @@ func hasStaticPath(path string) bool {
 // Gets only called by registered paths
 func (a *goBlog) serveStaticFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(cacheControl, fmt.Sprintf("public,max-age=%d,s-max-age=%d,stale-while-revalidate=%d", a.cfg.Cache.Expiration, a.cfg.Cache.Expiration/3, a.cfg.Cache.Expiration))
+	switch strings.ToLower(filepath.Ext(r.URL.Path)) {
+	case ".js":
+		w.Header().Set(contentType, contenttype.JSUTF8)
+	case ".css":
+		w.Header().Set(contentType, contenttype.CSSUTF8)
+	}
+	addCDNCacheableFileHeader(w.Header(), r.URL.Path)
 	http.ServeFile(w, r, filepath.Join(staticFolder, r.URL.Path)) //nolint:gosec
 }

@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"maps"
+	"mime"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -24,6 +26,11 @@ const (
 	cdnCacheableHeader            = "X-GoBlog-Cacheable"
 	cdnCacheableHTML              = "public-html"
 	cdnCacheableFeed              = "public-feed"
+	cdnCacheableJSON              = "public-json"
+	cdnCacheableXML               = "public-xml"
+	cdnCacheableText              = "public-text"
+	cdnCacheableImage             = "public-image"
+	cdnCacheableAsset             = "public-asset"
 )
 
 type cache struct {
@@ -155,12 +162,9 @@ func (a *goBlog) serveCachedResponse(w http.ResponseWriter, r *http.Request, ci 
 	if canStoreResponse(header) {
 		header.Set(cacheControl, "public,no-cache")
 		public, _ := r.Context().Value(publicCacheKey).(bool)
-		mediaType, _, _ := strings.Cut(header.Get(contentType), ";")
 		if public && ci.code == http.StatusOK &&
 			len(r.Header.Values("Cookie")) == 0 && len(r.Header.Values("Authorization")) == 0 {
-			if cacheable := cdnCacheableType(mediaType); cacheable != "" {
-				header.Set(cdnCacheableHeader, cacheable)
-			}
+			addCDNCacheableHeader(header, header.Get(contentType))
 		}
 	}
 
@@ -217,13 +221,39 @@ func removeProblematicHeaders(header http.Header) {
 	}
 }
 
-func cdnCacheableType(mediaType string) string {
-	switch mediaType {
+func addCDNCacheableHeader(header http.Header, contentType string) {
+	if cacheable := cdnCacheableType(contentType); cacheable != "" {
+		header.Set(cdnCacheableHeader, cacheable)
+	}
+}
+
+func addCDNCacheableFileHeader(header http.Header, fileName string) {
+	if cacheable := cdnCacheableType(mime.TypeByExtension(filepath.Ext(fileName))); cacheable != "" {
+		header.Set(cdnCacheableHeader, cacheable)
+		return
+	}
+	header.Set(cdnCacheableHeader, cdnCacheableAsset)
+}
+
+func cdnCacheableType(contentType string) string {
+	mediaType, _, _ := strings.Cut(contentType, ";")
+	switch mediaType = strings.TrimSpace(mediaType); mediaType {
 	case contenttype.HTML:
 		return cdnCacheableHTML
 	case contenttype.RSS, contenttype.ATOM, contenttype.JSONFeed:
 		return cdnCacheableFeed
+	case contenttype.JSON, "application/jrd+json":
+		return cdnCacheableJSON
+	case contenttype.XML, "application/opensearchdescription+xml", "application/xrd+xml":
+		return cdnCacheableXML
+	case contenttype.Text:
+		return cdnCacheableText
+	case contenttype.CSS, contenttype.JS, "application/javascript":
+		return cdnCacheableAsset
 	default:
+		if strings.HasPrefix(mediaType, "image/") {
+			return cdnCacheableImage
+		}
 		return ""
 	}
 }

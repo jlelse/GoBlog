@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"go.goblog.app/app/pkgs/contenttype"
 )
 
 var safeImageExtensions = []string{".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"}
@@ -25,6 +26,13 @@ func (*goBlog) serveMediaFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set(cacheControl, "public,max-age=31536000,immutable")
+	switch strings.ToLower(filepath.Ext(f)) {
+	case ".js":
+		w.Header().Set(contentType, contenttype.JSUTF8)
+	case ".css":
+		w.Header().Set(contentType, contenttype.CSSUTF8)
+	}
+	addCDNCacheableFileHeader(w.Header(), f)
 	if !slices.Contains(safeImageExtensions, strings.ToLower(filepath.Ext(f))) {
 		w.Header().Set("Content-Disposition", "attachment")
 	}

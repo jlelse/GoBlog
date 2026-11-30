@@ -12,7 +12,7 @@ const (
 	CSS           = "text/css"
 	HTML          = "text/html"
 	JPEG          = "image/jpeg"
-	JS            = "application/javascript"
+	JS            = "text/javascript"
 	JSON          = "application/json"
 	JSONFeed      = "application/feed+json"
 	LDJSON        = "application/ld+json"

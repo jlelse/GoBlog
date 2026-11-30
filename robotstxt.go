@@ -5,12 +5,14 @@ import (
 	"net/http"
 	"slices"
 
+	"go.goblog.app/app/pkgs/contenttype"
 	"go.goblog.app/app/pkgs/plugintypes"
 )
 
 const robotsTXTPath = "/robots.txt"
 
 func (a *goBlog) serveRobotsTXT(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set(contentType, contenttype.TextUTF8)
 	if a.isPrivate() {
 		_, _ = fmt.Fprint(w, "User-agent: *\n")
 		_, _ = fmt.Fprint(w, "Disallow: /\n")

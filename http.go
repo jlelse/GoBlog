@@ -245,20 +245,20 @@ func (a *goBlog) buildRouter() http.Handler {
 	}
 
 	// Sitemap
-	r.With(a.privateModeHandler, cacheLoggedIn, a.CacheMiddleware).Get(sitemapPath, a.serveSitemap)
+	r.With(a.privateModeHandler, cacheLoggedIn, publicCache, a.CacheMiddleware).Get(sitemapPath, a.serveSitemap)
 
 	// llms.txt
-	r.With(a.privateModeHandler, cacheLoggedIn, a.CacheMiddleware).Get(llmsTxtPath, a.serveLlmsTxt)
+	r.With(a.privateModeHandler, cacheLoggedIn, publicCache, a.CacheMiddleware).Get(llmsTxtPath, a.serveLlmsTxt)
 
 	// IndexNow
 	if a.indexNowEnabled() {
 		if inkey := a.indexNowKey(); len(inkey) > 0 {
-			r.With(cacheLoggedIn, a.CacheMiddleware).Get("/"+string(inkey)+".txt", a.serveIndexNow)
+			r.With(cacheLoggedIn, publicCache, a.CacheMiddleware).Get("/"+string(inkey)+".txt", a.serveIndexNow)
 		}
 	}
 
 	// Robots.txt (with cache for 1 hour)
-	r.With(middleware.WithValue(cacheExpirationKey, 3600), cacheLoggedIn, a.CacheMiddleware).Get(robotsTXTPath, a.serveRobotsTXT)
+	r.With(middleware.WithValue(cacheExpirationKey, 3600), cacheLoggedIn, publicCache, a.CacheMiddleware).Get(robotsTXTPath, a.serveRobotsTXT)
 
 	// Plugin routes
 	a.registerPluginRoutes(r, "")
@@ -403,7 +403,7 @@ func (a *goBlog) servePostsAliasesRedirects() http.HandlerFunc {
 			}
 		}
 		// No post, check template assets (dynamically registered), regex redirects or serve 404 error
-		alice.New(a.CacheMiddleware, a.checkTemplateAssets, a.checkRegexRedirects).ThenFunc(a.serve404).ServeHTTP(w, r)
+		alice.New(publicCache, a.CacheMiddleware, a.checkTemplateAssets, a.checkRegexRedirects).ThenFunc(a.serve404).ServeHTTP(w, r)
 	}
 }
 

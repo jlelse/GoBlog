@@ -55,11 +55,11 @@ func (a *goBlog) activityPubRouter(r chi.Router) {
 		r.Route(activityPubBasePath, func(r chi.Router) {
 			r.With(bodylimit.BodyLimit(10*bodylimit.MB)).Post("/inbox/{blog}", a.apHandleInbox)
 			r.With(a.checkActivityStreamsRequest).Get("/followers/{blog}", a.apShowFollowers)
-			r.With(a.CacheMiddleware).Get("/remote_follow/{blog}", a.apRemoteFollow)
+			r.With(publicCache, a.CacheMiddleware).Get("/remote_follow/{blog}", a.apRemoteFollow)
 			r.With(bodylimit.BodyLimit(100*bodylimit.KB)).Post("/remote_follow/{blog}", a.apRemoteFollow)
 		})
 		r.Group(func(r chi.Router) {
-			r.Use(cacheLoggedIn, a.CacheMiddleware)
+			r.Use(cacheLoggedIn, publicCache, a.CacheMiddleware)
 			r.Get("/.well-known/webfinger", a.apHandleWebfinger)
 			r.Get("/.well-known/host-meta", handleWellKnownHostMeta)
 			r.Get("/.well-known/nodeinfo", a.serveNodeInfoDiscover)
@@ -70,7 +70,7 @@ func (a *goBlog) activityPubRouter(r chi.Router) {
 
 // IndieAuth (always available) + Fediverse OAuth (when ActivityPub is enabled)
 func (a *goBlog) oauthRouter(r chi.Router) {
-	r.With(cacheLoggedIn, a.CacheMiddleware).Get(oauthMetadataPath, a.oauthMetadata)
+	r.With(cacheLoggedIn, publicCache, a.CacheMiddleware).Get(oauthMetadataPath, a.oauthMetadata)
 	r.Get(oauthAuthorizePath, a.oauthShowAuthorize)
 	r.With(a.authMiddleware).Post(oauthAuthorizePath, a.oauthHandleAuthorize)
 	r.With(bodylimit.BodyLimit(100*bodylimit.KB)).Post(oauthTokenPath, a.oauthToken)
@@ -130,7 +130,7 @@ func (a *goBlog) mediaFilesRouter(r chi.Router) {
 
 // Profile image
 func (a *goBlog) profileImageRouter(r chi.Router) {
-	r.Use(keepSelectedQueryParams("s"), cacheLoggedIn, a.CacheMiddleware, noIndexHeader)
+	r.Use(keepSelectedQueryParams("s"), cacheLoggedIn, publicCache, a.CacheMiddleware, noIndexHeader)
 	r.Get(profileImagePathJPEG, a.serveProfileImage(profileImageFormatJPEG))
 	r.Get(profileImagePathPNG, a.serveProfileImage(profileImageFormatPNG))
 	r.Get(profileImagePathAVIF, a.serveProfileImage(profileImageFormatAVIF))
@@ -150,11 +150,11 @@ func (a *goBlog) otherRoutesRouter(r chi.Router) {
 	// Map
 	r.With(noIndexHeader).Get("/tiles/{s}/{z}/{x}/{y}.png", a.proxyTiles())
 	r.With(noIndexHeader).Get("/maptiles/*", a.proxyVectorTiles())
-	r.With(cacheLoggedIn, a.CacheMiddleware, noIndexHeader).HandleFunc("/leaflet/*", a.serveFs(leafletFiles, "/-/"))
-	r.With(cacheLoggedIn, a.CacheMiddleware, noIndexHeader).HandleFunc("/maplibre/*", a.serveFs(mapLibreFiles, "/-/"))
+	r.With(cacheLoggedIn, publicCache, a.CacheMiddleware, noIndexHeader).HandleFunc("/leaflet/*", a.serveFs(leafletFiles, "/-/"))
+	r.With(cacheLoggedIn, publicCache, a.CacheMiddleware, noIndexHeader).HandleFunc("/maplibre/*", a.serveFs(mapLibreFiles, "/-/"))
 
 	// Hlsjs
-	r.With(cacheLoggedIn, a.CacheMiddleware, noIndexHeader).HandleFunc("/hlsjs/*", a.serveFs(hlsjsFiles, "/-/"))
+	r.With(cacheLoggedIn, publicCache, a.CacheMiddleware, noIndexHeader).HandleFunc("/hlsjs/*", a.serveFs(hlsjsFiles, "/-/"))
 
 	// Reactions
 	if a.anyReactionsEnabled() {
@@ -360,6 +360,7 @@ func (a *goBlog) blogSearchRouter(conf *configBlog) func(r chi.Router) {
 				})
 				r.With(
 					// No private mode, to allow using OpenSearch in browser
+					publicCache,
 					a.CacheMiddleware,
 					middleware.WithValue(pathKey, searchPath),
 				).Get("/opensearch.xml", a.serveOpenSearch)
@@ -420,7 +421,7 @@ func (a *goBlog) blogCommentsRouter(conf *configBlog) func(r chi.Router) {
 					a.privateModeHandler,
 					middleware.WithValue(pathKey, commentsPath),
 				)
-				r.With(a.CacheMiddleware, noIndexHeader).Get("/{id:[0-9]+}", a.serveComment)
+				r.With(publicCache, a.CacheMiddleware, noIndexHeader).Get("/{id:[0-9]+}", a.serveComment)
 				r.With(a.captchaMiddleware, bodylimit.BodyLimit(bodylimit.MB)).Post("/", a.createCommentFromRequest)
 				r.Group(func(r chi.Router) {
 					// Admin
@@ -442,7 +443,7 @@ func (a *goBlog) blogStatsRouter(conf *configBlog) func(r chi.Router) {
 		if bsc := conf.BlogStats; bsc != nil && bsc.Enabled {
 			statsPath := conf.getRelativePath(cmp.Or(bsc.Path, defaultBlogStatsPath))
 			r.Use(a.privateModeHandler)
-			r.With(a.CacheMiddleware).Get(statsPath, a.serveBlogStats)
+			r.With(publicCache, a.CacheMiddleware).Get(statsPath, a.serveBlogStats)
 		}
 	}
 }
@@ -455,8 +456,8 @@ func (a *goBlog) blogBlogrollRouter(conf *configBlog) func(r chi.Router) {
 				a.privateModeHandler,
 				middleware.WithValue(cacheExpirationKey, a.defaultCacheExpiration()),
 			)
-			r.With(a.CacheMiddleware).Get(brPath, a.serveBlogroll)
-			r.With(a.CacheMiddleware, a.CORSHandler).Get(brPath+blogrollDownloadFile, a.serveBlogrollExport)
+			r.With(publicCache, a.CacheMiddleware).Get(brPath, a.serveBlogroll)
+			r.With(publicCache, a.CacheMiddleware, a.CORSHandler).Get(brPath+blogrollDownloadFile, a.serveBlogrollExport)
 			r.With(a.CORSHandler).Options(brPath+blogrollDownloadFile, func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusNoContent)
 			})
@@ -469,7 +470,7 @@ func (a *goBlog) blogBlogrollRouter(conf *configBlog) func(r chi.Router) {
 func (a *goBlog) blogGeoMapRouter(conf *configBlog) func(r chi.Router) {
 	return func(r chi.Router) {
 		if mc := conf.Map; mc != nil && mc.Enabled {
-			r.Use(a.privateModeHandler, a.CacheMiddleware)
+			r.Use(a.privateModeHandler, publicCache, a.CacheMiddleware)
 			mapPath := conf.getRelativePath(cmp.Or(mc.Path, defaultGeoMapPath))
 			r.Get(mapPath, a.serveGeoMap)
 			r.Get(mapPath+geoMapTracksSubpath, a.serveGeoMapTracks)
@@ -484,7 +485,7 @@ func (a *goBlog) blogContactRouter(conf *configBlog) func(r chi.Router) {
 		if cc := conf.Contact; cc != nil && cc.Enabled {
 			contactPath := conf.getRelativePath(cmp.Or(cc.Path, defaultContactPath))
 			r.Route(contactPath, func(r chi.Router) {
-				r.Use(a.privateModeHandler, a.CacheMiddleware)
+				r.Use(a.privateModeHandler, publicCache, a.CacheMiddleware)
 				r.Get("/", a.serveContactForm)
 				r.With(a.captchaMiddleware, bodylimit.BodyLimit(bodylimit.MB)).Post("/", a.sendContactSubmission)
 			})
@@ -495,7 +496,7 @@ func (a *goBlog) blogContactRouter(conf *configBlog) func(r chi.Router) {
 // Blog - Sitemap
 func (a *goBlog) blogSitemapRouter(conf *configBlog) func(r chi.Router) {
 	return func(r chi.Router) {
-		r.Use(a.privateModeHandler, cacheLoggedIn, a.CacheMiddleware)
+		r.Use(a.privateModeHandler, cacheLoggedIn, publicCache, a.CacheMiddleware)
 		r.Get(conf.getRelativePath(sitemapBlogPath), a.redirectSitemapBlog)
 		r.Get(conf.getRelativePath(sitemapBlogFeaturesPath), a.serveSitemapBlogFeatures)
 		r.Get(conf.getRelativePath(sitemapBlogArchivesPath), a.serveSitemapBlogArchives)

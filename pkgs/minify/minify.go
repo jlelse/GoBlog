@@ -23,6 +23,7 @@ var getMinifier = sync.OnceValue(func() *minify.M {
 	m.AddFunc(contenttype.CSS, mCss.Minify)
 	// JS
 	m.AddFunc(contenttype.JS, mJs.Minify)
+	m.AddFunc("application/javascript", mJs.Minify)
 	// XML
 	m.AddFunc(contenttype.XML, mXml.Minify)
 	m.AddFunc(contenttype.RSS, mXml.Minify)

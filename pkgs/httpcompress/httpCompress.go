@@ -39,6 +39,7 @@ var (
 		contenttype.CSS,
 		contenttype.HTML,
 		contenttype.JS,
+		"application/javascript",
 		contenttype.JSON,
 		contenttype.JSONFeed,
 		contenttype.LDJSON,
