@@ -1,34 +1,36 @@
 package main
 
 import (
-	"context"
-	"net/http"
+	"cmp"
+	"errors"
+	"net/url"
 	"strings"
 
-	"github.com/gophertools/requests/v2"
-	"github.com/samber/lo"
+	"github.com/nicholas-fedor/shoutrrr/pkg/services/push/ntfy"
 )
 
-func (ntfy *configNtfy) enabled() bool {
-	return ntfy != nil && ntfy.Enabled && ntfy.Topic != ""
+func (cfg *configNtfy) enabled() bool {
+	return cfg != nil && cfg.Enabled && cfg.Topic != ""
 }
 
-func (a *goBlog) sendNtfy(cfg *configNtfy, msg string) error {
+func (cfg *configNtfy) notificationURL() (*url.URL, error) {
 	if !cfg.enabled() {
-		return nil
+		return nil, nil
 	}
-	topic := strings.TrimPrefix(cfg.Topic, "ntfy.sh/")
-	server, _ := lo.Coalesce(cfg.Server, "https://ntfy.sh")
-	builder := requests.
-		URL(server + "/" + topic).
-		Client(a.httpClient).
-		Method(http.MethodPost).
-		BodyReader(strings.NewReader(msg))
-	if cfg.User != "" {
-		builder.BasicAuth(cfg.User, cfg.Pass)
+	server, err := url.Parse(cmp.Or(cfg.Server, "https://"+ntfy.DefaultHost))
+	if err != nil || !isHTTPURLParsed(server) {
+		return nil, errors.New("invalid ntfy server URL")
 	}
-	if cfg.Email != "" {
-		builder.Header("X-Email", cfg.Email)
+	topicPath := strings.TrimPrefix(cfg.Topic, "ntfy.sh/")
+	config := ntfy.Config{
+		Host:       server.Host,
+		Topic:      strings.TrimSuffix(server.Path, "/") + "/" + topicPath,
+		DisableTLS: server.Scheme == "http",
+		Cache:      true,
+		Firebase:   true,
+		Email:      cfg.Email,
+		Username:   cfg.User,
+		Password:   cfg.Pass,
 	}
-	return builder.Fetch(context.Background())
+	return config.GetURL(), nil
 }

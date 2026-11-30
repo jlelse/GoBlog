@@ -1,13 +1,16 @@
 package main
 
 import (
-	"context"
+	"encoding/json"
 	"fmt"
+	"html"
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
-	"github.com/gophertools/requests/v2"
-	"go.goblog.app/app/pkgs/builderpool"
+	"github.com/nicholas-fedor/shoutrrr/pkg/services/chat/telegram"
+	"github.com/nicholas-fedor/shoutrrr/pkg/util/jsonclient"
 )
 
 func (a *goBlog) initTelegram() {
@@ -18,10 +21,15 @@ func (a *goBlog) initTelegram() {
 }
 
 func (tg *configTelegram) enabled() bool {
-	if tg == nil || !tg.Enabled || tg.BotToken == "" || tg.ChatID == "" {
-		return false
+	return tg != nil && tg.Enabled && tg.BotToken != "" && tg.ChatID != ""
+}
+
+func (tg *configTelegram) notificationURL() (*url.URL, error) {
+	if !tg.enabled() {
+		return nil, nil
 	}
-	return true
+	config := telegram.Config{Token: tg.BotToken, Chats: []string{tg.ChatID}, Preview: true, Notification: true}
+	return config.GetURL(), nil
 }
 
 const (
@@ -30,176 +38,121 @@ const (
 )
 
 func (a *goBlog) tgPost(p *post, silent bool) {
-	if tg := a.getBlogFromPost(p).Telegram; tg.enabled() && p.isPublicPublishedSectionPost() {
-		tgChat := p.firstParameter(telegramChatParam)
-		tgMsg := p.firstParameter(telegramMsgParam)
-		if tgChat != "" && tgMsg != "" {
-			// Already posted
-			return
-		}
-		// Generate HTML
-		html := tg.generateHTML(p.RenderedTitle, a.shortPostURL(p))
-		if html == "" {
-			return
-		}
-		// Send message
-		chatID, msgID, err := a.sendTelegram(tg, html, "HTML", silent)
-		if err != nil {
-			a.error("Failed to send post to Telegram", "err", err)
-			return
-		}
-		if chatID == 0 || msgID == 0 {
-			// Not sent
-			return
-		}
-		// Save chat and message id to post
-		if err := a.db.replacePostParam(p.Path, telegramChatParam, []string{strconv.FormatInt(chatID, 10)}); err != nil {
-			a.error("Failed to save Telegram chat id", "err", err)
-		}
-		if err := a.db.replacePostParam(p.Path, telegramMsgParam, []string{strconv.Itoa(msgID)}); err != nil {
-			a.error("Failed to save Telegram message id", "err", err)
-		}
+	tg := a.getBlogFromPost(p).Telegram
+	if !tg.enabled() || !p.isPublicPublishedSectionPost() {
+		return
+	}
+	tgChat := p.firstParameter(telegramChatParam)
+	tgMsg := p.firstParameter(telegramMsgParam)
+	if tgChat != "" && tgMsg != "" {
+		return
+	}
+	var sent telegram.Message
+	payload := telegram.SendMessagePayload{
+		ID:                  tg.ChatID,
+		Text:                telegramPostHTML(p.RenderedTitle, a.shortPostURL(p)),
+		ParseMode:           "HTML",
+		DisableNotification: silent,
+	}
+	if err := a.telegramPostRequest(tg, "sendMessage", payload, &sent); err != nil {
+		a.error("Failed to send post to Telegram", "err", err)
+		return
+	}
+	if sent.Chat == nil || sent.Chat.ID == 0 || sent.MessageID == 0 {
+		a.error("Telegram sendMessage response is missing chat or message ID")
+		return
+	}
+	if err := a.db.replacePostParams(p.Path, map[string][]string{
+		telegramChatParam: {strconv.FormatInt(sent.Chat.ID, 10)},
+		telegramMsgParam:  {strconv.FormatInt(sent.MessageID, 10)},
+	}); err != nil {
+		a.error("Failed to save Telegram message IDs", "err", err)
 	}
 }
 
 func (a *goBlog) tgUpdate(p *post) {
-	if tg := a.getBlogFromPost(p).Telegram; tg.enabled() {
-		tgChat := p.firstParameter(telegramChatParam)
-		tgMsg := p.firstParameter(telegramMsgParam)
-		if tgChat == "" || tgMsg == "" {
-			// Not send to Telegram
-			return
-		}
-		// Generate HTML
-		html := tg.generateHTML(p.RenderedTitle, a.shortPostURL(p))
-		if html == "" {
-			return
-		}
-		// Send update
-		if err := a.updateTelegram(tg, tgChat, tgMsg, html, "HTML"); err != nil {
-			a.error("Failed to send update to Telegram", "err", err)
-		}
+	tg := a.getBlogFromPost(p).Telegram
+	if !tg.enabled() {
+		return
+	}
+	tgChat := p.firstParameter(telegramChatParam)
+	tgMsg := p.firstParameter(telegramMsgParam)
+	if tgChat == "" || tgMsg == "" {
+		return
+	}
+	payload := map[string]any{
+		"chat_id":    tgChat,
+		"message_id": json.Number(tgMsg),
+		"text":       telegramPostHTML(p.RenderedTitle, a.shortPostURL(p)),
+		"parse_mode": "HTML",
+	}
+	if err := a.telegramPostRequest(tg, "editMessageText", payload, nil); err != nil {
+		a.error("Failed to send update to Telegram", "err", err)
 	}
 }
 
 func (a *goBlog) tgDelete(p *post) {
-	if tg := a.getBlogFromPost(p).Telegram; tg.enabled() {
-		tgChat := p.firstParameter(telegramChatParam)
-		tgMsg := p.firstParameter(telegramMsgParam)
-		if tgChat == "" || tgMsg == "" {
-			// Not send to Telegram
-			return
-		}
-		// Delete message
-		if err := a.deleteTelegram(tg, tgChat, tgMsg); err != nil {
-			a.error("Failed to delete Telegram message", "err", err)
-		}
-		// Delete chat and message id from post
-		if err := a.db.replacePostParam(p.Path, telegramChatParam, []string{}); err != nil {
-			a.error("Failed to remove Telegram chat id", "err", err)
-		}
-		if err := a.db.replacePostParam(p.Path, telegramMsgParam, []string{}); err != nil {
-			a.error("Failed to remove Telegram message id", "err", err)
-		}
-	}
-}
-
-func (tg *configTelegram) generateHTML(title, shortURL string) string {
+	tg := a.getBlogFromPost(p).Telegram
 	if !tg.enabled() {
-		return ""
+		return
 	}
-	message := builderpool.Get()
-	defer builderpool.Put(message)
-	tgReplacer := strings.NewReplacer("<", "&lt;", ">", "&gt;", "&", "&amp;")
-	if title != "" {
-		_, _ = tgReplacer.WriteString(message, title)
-		message.WriteString("\n\n")
+	tgChat := p.firstParameter(telegramChatParam)
+	tgMsg := p.firstParameter(telegramMsgParam)
+	if tgChat == "" || tgMsg == "" {
+		return
 	}
-	message.WriteString("<a href=\"")
-	message.WriteString(shortURL)
-	message.WriteString("\">")
-	_, _ = tgReplacer.WriteString(message, shortURL)
-	message.WriteString("</a>")
-	return message.String()
+	payload := map[string]any{"chat_id": tgChat, "message_id": json.Number(tgMsg)}
+	if err := a.telegramPostRequest(tg, "deleteMessage", payload, nil); err != nil {
+		a.error("Failed to delete Telegram message", "err", err)
+		return
+	}
+	if err := a.db.replacePostParams(p.Path, map[string][]string{telegramChatParam: nil, telegramMsgParam: nil}); err != nil {
+		a.error("Failed to remove Telegram message IDs", "err", err)
+	}
 }
 
-type telegramMessageResult struct {
-	OK          bool   `json:"ok"`
-	Description string `json:"description"`
-	Result      struct {
-		Chat struct {
-			ID int64 `json:"id"`
-		} `json:"chat"`
-		MessageID int `json:"message_id"`
-	} `json:"result"`
+func telegramPostHTML(title, shortURL string) string {
+	link := html.EscapeString(shortURL)
+	message := `<a href="` + link + `">` + link + `</a>`
+	if title == "" {
+		return message
+	}
+	return html.EscapeString(title) + "\n\n" + message
 }
 
-func (a *goBlog) sendTelegram(tg *configTelegram, message, mode string, silent bool) (int64, int, error) {
-	if !tg.enabled() {
-		return 0, 0, nil
+// Cross-posts need the sendMessage result and the edit/delete Bot API methods.
+func (a *goBlog) telegramPostRequest(tg *configTelegram, method string, payload, result any) error {
+	if !telegram.IsTokenValid(tg.BotToken) {
+		return telegram.ErrInvalidToken
 	}
-
-	telegramURL := "https://api.telegram.org/bot" + tg.BotToken + "/sendMessage"
-	result := &telegramMessageResult{}
-	if err := requests.URL(telegramURL).Client(a.httpClient).
-		Param("chat_id", tg.ChatID).
-		Param("text", message).
-		Param("parse_mode", mode).
-		Param("disable_notification", strconv.FormatBool(silent)).
-		ToJSON(result).
-		Fetch(context.Background()); err != nil {
-		return 0, 0, err
-	}
-
-	if !result.OK {
-		return 0, 0, fmt.Errorf("error from Telegram API: %s", result.Description)
-	}
-
-	return result.Result.Chat.ID, result.Result.MessageID, nil
-}
-
-func (a *goBlog) updateTelegram(tg *configTelegram, chatID, messageID, message, mode string) error {
-	if !tg.enabled() {
-		return nil
-	}
-
-	telegramURL := "https://api.telegram.org/bot" + tg.BotToken + "/editMessageText"
-	result := &telegramMessageResult{}
-	if err := requests.URL(telegramURL).Client(a.httpClient).
-		Param("chat_id", chatID).
-		Param("message_id", messageID).
-		Param("text", message).
-		Param("parse_mode", mode).
-		ToJSON(result).
-		Fetch(context.Background()); err != nil {
+	response := struct {
+		OK          bool   `json:"ok"`
+		ErrorCode   int    `json:"error_code"`
+		Description string `json:"description"`
+		Result      any    `json:"result"`
+	}{Result: result}
+	endpoint := "https://api.telegram.org/bot" + tg.BotToken + "/" + method
+	client := jsonclient.NewWithHTTPClient(a.httpClient)
+	err := client.Post(endpoint, payload, &response)
+	if err != nil && !client.ErrorResponse(err, &response) {
 		return err
 	}
-
-	if !result.OK {
-		return fmt.Errorf("error from Telegram API: %s", result.Description)
-	}
-
-	return nil
-}
-
-func (a *goBlog) deleteTelegram(tg *configTelegram, chatID, messageID string) error {
-	if !tg.enabled() {
+	if response.OK {
 		return nil
 	}
-
-	telegramURL := "https://api.telegram.org/bot" + tg.BotToken + "/deleteMessage"
-	result := &telegramMessageResult{}
-	if err := requests.URL(telegramURL).Client(a.httpClient).
-		Param("chat_id", chatID).
-		Param("message_id", messageID).
-		ToJSON(result).
-		Fetch(context.Background()); err != nil {
-		return err
+	if response.ErrorCode == http.StatusBadRequest {
+		switch {
+		case method == "deleteMessage" && strings.HasPrefix(response.Description, "Bad Request: message to delete not found"):
+			return nil
+		case method == "editMessageText" && strings.HasPrefix(response.Description, "Bad Request: message is not modified"):
+			return nil
+		}
 	}
-
-	if !result.OK {
-		return fmt.Errorf("error from Telegram API: %s", result.Description)
+	if response.Description == "" {
+		if err != nil {
+			return err
+		}
+		return telegram.ErrUnexpectedResponse
 	}
-
-	return nil
+	return fmt.Errorf("error from Telegram API: %s", response.Description)
 }

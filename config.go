@@ -12,7 +12,6 @@ import (
 
 	"github.com/samber/lo"
 	"github.com/spf13/viper"
-	"maunium.net/go/mautrix"
 )
 
 type config struct {
@@ -302,6 +301,7 @@ type configActivityPub struct {
 }
 
 type configNotifications struct {
+	URLs     []string        `mapstructure:"urls"`
 	Ntfy     *configNtfy     `mapstructure:"ntfy"`
 	Telegram *configTelegram `mapstructure:"telegram"`
 	Matrix   *configMatrix   `mapstructure:"matrix"`
@@ -328,10 +328,6 @@ type configMatrix struct {
 	Username   string `mapstructure:"username"`
 	Password   string `mapstructure:"password"`
 	Room       string `mapstructure:"room"`
-	DeviceID   string `mapstructure:"deviceid"`
-	client     *mautrix.Client
-	err        error
-	clientInit sync.Once
 }
 
 type configPrivateMode struct {

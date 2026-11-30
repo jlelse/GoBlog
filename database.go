@@ -189,6 +189,23 @@ func (db *database) ExecContext(ctx context.Context, query string, args ...any) 
 	return db.writeDb.ExecContext(ctx, query, args...)
 }
 
+func (db *database) execTransaction(ctx context.Context, query string, args ...any) error {
+	if db == nil || db.writeDb == nil {
+		return errors.New("database not initialized")
+	}
+	ctx = db.dbBefore(ctx, query, args...)
+	defer db.dbAfter(ctx, query, args...)
+	tx, err := db.writeDb.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (db *database) Query(query string, args ...any) (*sql.Rows, error) {
 	return db.QueryContext(context.Background(), query, args...)
 }

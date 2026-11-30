@@ -111,7 +111,12 @@ func isAbsoluteURL(s string) bool {
 // stored and later rendered into href attributes.
 func isHTTPURL(s string) bool {
 	u, err := url.Parse(strings.TrimSpace(s))
-	return err == nil && u.Host != "" && (u.Scheme == "http" || u.Scheme == "https")
+	return err == nil && isHTTPURLParsed(u)
+}
+
+// isHTTPURLParsed reports whether u is an absolute http(s) URL with a hostname.
+func isHTTPURLParsed(u *url.URL) bool {
+	return u.Hostname() != "" && (u.Scheme == "http" || u.Scheme == "https")
 }
 
 // httpURLOrEmpty returns s without surrounding whitespace if it is an absolute

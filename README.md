@@ -136,7 +136,7 @@ All data lives in the `data` directory:
 | On This Day | Posts from this day in previous years |
 | Contact Form | SMTP-based contact form |
 | Text-to-Speech | Google Cloud TTS or Mistral audio generation |
-| Notifications | Ntfy, Telegram, or Matrix push notifications |
+| Notifications | Ntfy, Telegram, Matrix, and other Shoutrrr providers |
 | Short URLs | Custom short domain for compact links |
 | Image Optimization | Automatic AVIF/JPEG/PNG variants via imgproxy |
 | Tor Hidden Service | .onion address |

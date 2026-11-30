@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -411,8 +412,10 @@ func (a *goBlog) undeletePost(path string) error {
 }
 
 func (db *database) replacePostParam(path, param string, values []string) error {
-	// Filter empty values
-	values = lo.Filter(values, loStringNotEmpty)
+	return db.replacePostParams(path, map[string][]string{param: values})
+}
+
+func (db *database) replacePostParams(path string, params map[string][]string) error {
 	// Lock post creation
 	db.pcm.Lock()
 	defer db.pcm.Unlock()
@@ -425,11 +428,13 @@ func (db *database) replacePostParam(path, param string, values []string) error 
 	sqlBuilder := builderpool.Get()
 	defer builderpool.Put(sqlBuilder)
 	var sqlArgs []any
-	sqlBuilder.WriteString("begin;")
-	diffParamSQL(sqlBuilder, &sqlArgs, path, param, allRows[param], values)
-	sqlBuilder.WriteString("commit;")
-	// Execute
-	if _, err := db.Exec(sqlBuilder.String(), sqlArgs...); err != nil {
+	for param, values := range params {
+		diffParamSQL(sqlBuilder, &sqlArgs, path, param, allRows[param], lo.Filter(values, loStringNotEmpty))
+	}
+	if sqlBuilder.Len() == 0 {
+		return nil
+	}
+	if err := db.execTransaction(context.Background(), sqlBuilder.String(), sqlArgs...); err != nil {
 		return err
 	}
 	// Update FTS index

@@ -30,7 +30,7 @@ For every available option with detailed explanations, see [`example-config.yml`
 | `micropub` | Micropub parameters and media storage |
 | `activityPub` | ActivityPub/Fediverse settings |
 | `webmention` | Webmention settings |
-| `notifications` | Ntfy, Telegram, Matrix |
+| `notifications` | Ntfy, Telegram, Matrix, and additional Shoutrrr service URLs (`urls`) |
 | `privateMode` | Restrict public access |
 | `indexNow` | Search engine notifications |
 | `tts` | Text-to-speech settings |

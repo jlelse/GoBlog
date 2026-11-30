@@ -3,12 +3,16 @@ package main
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/nicholas-fedor/shoutrrr/pkg/router"
+	"github.com/nicholas-fedor/shoutrrr/pkg/types"
 	"github.com/vcraescu/go-paginator/v2"
 	"go.goblog.app/app/pkgs/bufferpool"
 )
@@ -21,6 +25,48 @@ type notification struct {
 	Text string
 }
 
+func (a *goBlog) initNotificationURLs() error {
+	cfg := a.cfg.Notifications
+	if cfg == nil || (len(cfg.URLs) == 0 && !cfg.Ntfy.enabled() && !cfg.Telegram.enabled() && !cfg.Matrix.enabled()) {
+		return nil
+	}
+	sender, err := router.NewWithOptions(nil, types.SenderOptions{HTTPClient: a.httpClient})
+	if err != nil {
+		return fmt.Errorf("initialize notification sender: %w", err)
+	}
+	for i, serviceURL := range cfg.URLs {
+		if err := sender.AddService(serviceURL); err != nil {
+			// Service URLs and validation errors can contain credentials.
+			return fmt.Errorf("invalid or unsupported Shoutrrr URL in notifications.urls entry %d", i+1)
+		}
+	}
+	for _, provider := range []struct {
+		name string
+		url  func() (*url.URL, error)
+	}{
+		{"ntfy", cfg.Ntfy.notificationURL},
+		{"telegram", cfg.Telegram.notificationURL},
+		{"matrix", cfg.Matrix.notificationURL},
+	} {
+		serviceURL, err := provider.url()
+		if err != nil {
+			return fmt.Errorf("notifications.%s: %w", provider.name, err)
+		}
+		if serviceURL != nil {
+			if err := sender.AddService(serviceURL.String()); err != nil {
+				return fmt.Errorf("notifications.%s: %w", provider.name, err)
+			}
+		}
+	}
+	a.notificationSender = sender
+	a.shutdown.Add(func() {
+		if err := sender.Close(); err != nil {
+			a.error("Failed to close notification sender", "err", err)
+		}
+	})
+	return nil
+}
+
 func (a *goBlog) sendNotification(text string) {
 	n := &notification{
 		Time: time.Now().Unix(),
@@ -29,32 +75,9 @@ func (a *goBlog) sendNotification(text string) {
 	if err := a.db.saveNotification(n); err != nil {
 		a.error("Failed to save notification", "err", err)
 	}
-	if cfg := a.cfg.Notifications; cfg != nil {
-		var wg sync.WaitGroup
-		errCh := make(chan error, 3)
-		run := func(f func() error) {
-			wg.Go(func() {
-				if err := f(); err != nil {
-					errCh <- err
-				}
-			})
-		}
-
-		run(func() error { return a.sendNtfy(cfg.Ntfy, n.Text) })
-		run(func() error { _, _, err := a.sendTelegram(cfg.Telegram, n.Text, "", false); return err })
-		run(func() error { _, err := a.sendMatrix(cfg.Matrix, n.Text); return err })
-
-		wg.Wait()
-		close(errCh)
-
-		var joined error
-		for err := range errCh {
-			if err != nil {
-				joined = errors.Join(joined, err)
-			}
-		}
-		if joined != nil {
-			a.error("Failed to send notification", "err", joined)
+	if sender := a.notificationSender; sender != nil {
+		if err := errors.Join(sender.Send(n.Text, nil)...); err != nil {
+			a.error("Failed to send notification", "err", err)
 		}
 	}
 }

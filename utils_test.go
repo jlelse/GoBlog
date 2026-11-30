@@ -96,6 +96,7 @@ func Test_isHTTPURL(t *testing.T) {
 	assert.False(t, isHTTPURL("javascript:alert(1)"))
 	assert.False(t, isHTTPURL("JavaScript:alert(1)"))
 	assert.False(t, isHTTPURL("data:text/html,<script>alert(1)</script>"))
+	assert.False(t, isHTTPURL("http://:8080"))
 }
 
 func Test_httpURLOrEmpty(t *testing.T) {

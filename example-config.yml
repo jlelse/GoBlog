@@ -153,6 +153,11 @@ micropub:
 
 # Notifications
 notifications:
+  # Optional Shoutrrr service URLs. These receive notifications alongside the providers below.
+  # URL formats: https://github.com/nicholas-fedor/shoutrrr/blob/v0.25.1/docs/services/overview.md
+  # urls:
+  #   - "gotify://gotify.example.com/APP_TOKEN"
+  #   - "generic+https://webhook.example.com/notifications?template=json"
   ntfy: # Receive notifications using Ntfy.sh
     enabled: true # Enable it
     topic: mynotificationstopic # The topic for the notifications
@@ -166,11 +171,10 @@ notifications:
     botToken: BOT-TOKEN # Telegram bot token
   matrix: # Receive notifications via Matrix
     enabled: true # Enable it
-    homeserver: https://matrix.org # The bot's homeserver
+    homeserver: https://matrix-client.matrix.org # The bot's client API server (without a base path)
     username: username # The bot's username
     password: pass123 # The bot's password
     room: "#myroom:matrix.org" # The Matrix chat room for the notifications
-    deviceid: TestBlogNotifications # A unique device ID (to not clutter your login sessions) (optional)
 
 # Redirects
 pathRedirects:

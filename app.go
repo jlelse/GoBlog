@@ -14,6 +14,7 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/kaorimatz/go-opml"
 	rotatelogs "github.com/lestrrat-go/file-rotatelogs"
+	"github.com/nicholas-fedor/shoutrrr/pkg/router"
 	geojson "github.com/paulmach/go.geojson"
 	"github.com/samber/go-singleflightx"
 	"github.com/yuin/goldmark/v2/parser"
@@ -91,6 +92,8 @@ type goBlog struct {
 	mfCache *c.Cache[string, []byte]
 	// Micropub
 	mpImpl *micropubImplementation
+	// Notifications
+	notificationSender *router.ServiceRouter
 	// Plugins
 	pluginHost   *plugins.PluginHost
 	pluginRoutes []plugintypes.Route

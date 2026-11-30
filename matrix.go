@@ -1,64 +1,41 @@
 package main
 
 import (
-	"context"
 	"errors"
+	"net/url"
+	"strings"
 
-	"maunium.net/go/mautrix"
-	"maunium.net/go/mautrix/id"
+	"github.com/nicholas-fedor/shoutrrr/pkg/services/chat/matrix"
 )
 
-func (mtx *configMatrix) enabled() bool {
-	return mtx != nil && mtx.Enabled && mtx.HomeServer != "" && mtx.Username != "" && mtx.Password != "" && mtx.Room != ""
+func (cfg *configMatrix) enabled() bool {
+	return cfg != nil && cfg.Enabled && cfg.HomeServer != "" && cfg.Username != "" && cfg.Password != "" && strings.TrimSpace(cfg.Room) != ""
 }
 
-func (a *goBlog) getMatrixClient(mtx *configMatrix) (*mautrix.Client, error) {
-	if !mtx.enabled() {
-		return nil, errors.New("matrix not configured")
+func (cfg *configMatrix) notificationURL() (*url.URL, error) {
+	if !cfg.enabled() {
+		return nil, nil
 	}
-	mtx.clientInit.Do(func() {
-		mtxClient, err := mautrix.NewClient(mtx.HomeServer, "", "")
-		if err != nil {
-			mtx.err = err
-			return
-		}
-		mtxClient.Client = a.httpClient
-		_, err = mtxClient.Login(context.Background(), &mautrix.ReqLogin{
-			Type: mautrix.AuthTypePassword,
-			Identifier: mautrix.UserIdentifier{
-				Type: mautrix.IdentifierTypeUser,
-				User: mtx.Username,
-			},
-			Password:                 mtx.Password,
-			InitialDeviceDisplayName: "GoBlog",
-			StoreCredentials:         true,
-			StoreHomeserverURL:       true,
-			DeviceID:                 id.DeviceID(mtx.DeviceID),
-		})
-		if err != nil {
-			mtx.err = err
-			return
-		}
-		mtx.client = mtxClient
-	})
-	return mtx.client, mtx.err
-}
-
-func (a *goBlog) sendMatrix(mtx *configMatrix, message string) (string, error) {
-	if !mtx.enabled() {
-		return "", nil
+	rawURL := cfg.HomeServer
+	if !strings.Contains(rawURL, "://") {
+		rawURL = "https://" + strings.TrimPrefix(rawURL, "//")
 	}
-	mtxClient, err := a.getMatrixClient(mtx)
-	if err != nil {
-		return "", err
+	homeserver, err := url.Parse(rawURL)
+	if err != nil || !isHTTPURLParsed(homeserver) {
+		return nil, errors.New("invalid Matrix homeserver URL")
 	}
-	resolveResp, err := mtxClient.ResolveAlias(context.Background(), id.RoomAlias(mtx.Room))
-	if err != nil {
-		return "", err
+	if homeserver.Path != "" && homeserver.Path != "/" {
+		return nil, errors.New("unsupported Matrix homeserver URL: use a client API server without a base path")
 	}
-	resp, err := mtxClient.SendText(context.Background(), resolveResp.RoomID, message)
-	if err != nil {
-		return "", err
+	if strings.Contains(cfg.Room, ",") {
+		return nil, errors.New("unsupported Matrix room alias containing a comma: use its room ID instead")
 	}
-	return resp.EventID.String(), nil
+	config := matrix.Config{
+		Host:       homeserver.Host,
+		User:       cfg.Username,
+		Password:   cfg.Password,
+		DisableTLS: homeserver.Scheme == "http",
+		Rooms:      []string{cfg.Room},
+	}
+	return config.GetURL(), nil
 }

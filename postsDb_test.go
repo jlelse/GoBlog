@@ -429,6 +429,13 @@ func Test_replaceParams(t *testing.T) {
 	err = app.db.replacePostParam("/test/abc", "test", []string{"DEF", "123", "456"})
 	require.NoError(t, err)
 
+	_, err = app.db.Exec(`create temp trigger reject_value before update on post_parameters
+		when new.value = 'reject' begin select raise(abort, 'rejected value'); end`)
+	require.NoError(t, err)
+	err = app.db.replacePostParam("/test/abc", "test", []string{"partial", "reject", "456"})
+	require.ErrorContains(t, err, "rejected value")
+	require.NoError(t, app.db.replacePostParam("/test/abc", "other", []string{"retry"}))
+
 	p, err := app.getPost("/test/abc")
 	require.NoError(t, err)
 

@@ -284,7 +284,20 @@ Multi-page post lists show the current page and total between the Previous and N
 
 ## Notifications
 
-Send notifications via Ntfy, Telegram, or Matrix. Configure globally in YAML. Notifications are sent for new posts, updates, and other events.
+GoBlog sends notifications for new verified Webmentions (including comments that generate one), contact form submissions, and ActivityPub interactions such as follows, likes, boosts, mentions, and private replies. To share posts on Telegram, use [Telegram Cross-Posting](#telegram-cross-posting).
+
+Configure notification destinations globally in YAML. In addition to the `ntfy`, `telegram`, and `matrix` settings, `notifications.urls` accepts a list of [Shoutrrr service URLs](https://github.com/nicholas-fedor/shoutrrr/blob/v0.25.1/docs/services/overview.md) for providers such as Gotify, Discord, Slack, and generic webhooks.
+
+```yaml
+notifications:
+  urls:
+    - "gotify://gotify.example.com/APP_TOKEN"
+    - "generic+https://webhook.example.com/notifications?template=json"
+```
+
+GoBlog converts the `ntfy`, `telegram`, and `matrix` settings to Shoutrrr URLs at startup and validates them alongside `notifications.urls`. During delivery, a failure at one destination does not stop delivery to the others.
+
+For Matrix, set `homeserver` to the client API server directly, without a base path. For matrix.org accounts, use `https://matrix-client.matrix.org`. If the room alias contains a comma, use the room ID instead.
 
 ## Telegram Cross-Posting
 
