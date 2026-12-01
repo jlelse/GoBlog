@@ -1,8 +1,7 @@
 FROM golang:1.27-alpine3.24 AS buildbase
 
 WORKDIR /app
-RUN apk add --no-cache git gcc musl-dev
-RUN apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main sqlite-dev
+RUN apk add --no-cache git gcc musl-dev sqlite-dev
 ENV GOFLAGS="-tags=linux,libsqlite3,sqlite_fts5,gomailnotpl,skipIntegration"
 ADD *.go go.mod go.sum /app/
 ADD pkgs/ /app/pkgs/
@@ -26,7 +25,7 @@ FROM build AS test
 
 RUN go test -timeout 300s -failfast -cover ./...
 
-FROM alpine:3.24 AS base
+FROM alpine:3.24 AS runtime
 
 WORKDIR /app
 VOLUME /app/config
@@ -37,12 +36,14 @@ EXPOSE 8080
 CMD ["GoBlog"]
 HEALTHCHECK --interval=1m --timeout=10s CMD GoBlog healthcheck
 ENV GOMEMLIMIT=100MiB
-RUN apk add --no-cache tzdata tor
-RUN apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main sqlite-dev
+RUN apk add --no-cache tzdata tor sqlite-libs
 COPY templates/ /app/templates/
+
+FROM runtime AS base
+
 COPY --from=build /app/GoBlog /bin/
 
-FROM base AS tools
+FROM runtime AS tools
 
-RUN apk add --no-cache curl bash git timg
-RUN apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main sqlite
+RUN apk add --no-cache curl bash git timg sqlite
+COPY --from=base /bin/GoBlog /bin/
