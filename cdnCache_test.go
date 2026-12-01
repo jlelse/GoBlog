@@ -159,4 +159,13 @@ func TestPublicRoutesCDNCache(t *testing.T) {
 	lateAsset := request(app.assetFileName("late.js"), nil)
 	require.Equal(t, http.StatusOK, lateAsset.Code)
 	assert.Equal(t, cdnCacheableAsset, lateAsset.Header().Get(cdnCacheableHeader))
+	lateETag := lateAsset.Header().Get("ETag")
+	require.NotEmpty(t, lateETag)
+
+	lateNotModified := request(app.assetFileName("late.js"), map[string]string{"If-None-Match": lateETag})
+	assert.Equal(t, http.StatusNotModified, lateNotModified.Code)
+
+	lateAgain := request(app.assetFileName("late.js"), nil)
+	assert.Equal(t, http.StatusOK, lateAgain.Code)
+	assert.Equal(t, lateAsset.Body.String(), lateAgain.Body.String())
 }

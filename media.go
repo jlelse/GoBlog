@@ -19,13 +19,15 @@ const (
 )
 
 func (*goBlog) serveMediaFile(w http.ResponseWriter, r *http.Request) {
-	f := filepath.Join(mediaFilePath, chi.URLParam(r, "file"))
+	filename := chi.URLParam(r, "file")
+	f := filepath.Join(mediaFilePath, filename)
 	_, err := os.Stat(f) //nolint:gosec
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set(cacheControl, "public,max-age=31536000,immutable")
+	w.Header().Set("ETag", `"`+filename+`"`)
 	switch strings.ToLower(filepath.Ext(f)) {
 	case ".js":
 		w.Header().Set(contentType, contenttype.JSUTF8)

@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	chromahtml "github.com/alecthomas/chroma/v3/formatters/html"
 	"github.com/alecthomas/chroma/v3/styles"
@@ -26,6 +27,7 @@ type assetFile struct {
 	contentType  string
 	body         []byte
 	sha256base64 string
+	sha256hex    string
 }
 
 func (a *goBlog) initTemplateAssets() error {
@@ -79,9 +81,10 @@ func (a *goBlog) compileAsset(name string, read io.Reader) error {
 			return err
 		}
 	}
-	// File name and base64 hash
+	// File name and hashes
 	sum := sha256.Sum256(body)
-	compiledFileName := hex.EncodeToString(sum[:]) + ext
+	sumHex := hex.EncodeToString(sum[:])
+	compiledFileName := sumHex + ext
 	assetContentType := mime.TypeByExtension(ext)
 	switch ext {
 	case ".js":
@@ -94,6 +97,7 @@ func (a *goBlog) compileAsset(name string, read io.Reader) error {
 		contentType:  assetContentType,
 		body:         body,
 		sha256base64: base64.StdEncoding.EncodeToString(sum[:]),
+		sha256hex:    sumHex,
 	}
 	// Save mapping of original file name to compiled file name
 	a.assetFileNames[name] = compiledFileName
@@ -131,7 +135,7 @@ func (a *goBlog) checkTemplateAssets(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		a.serveAssetFile(w, af)
+		a.serveAssetFile(w, r, af)
 	})
 }
 
@@ -142,10 +146,10 @@ func (a *goBlog) serveAsset(w http.ResponseWriter, r *http.Request) {
 		a.serve404(w, r)
 		return
 	}
-	a.serveAssetFile(w, af)
+	a.serveAssetFile(w, r, af)
 }
 
-func (*goBlog) serveAssetFile(w http.ResponseWriter, af *assetFile) {
+func (*goBlog) serveAssetFile(w http.ResponseWriter, r *http.Request, af *assetFile) {
 	w.Header().Set(cacheControl, "public,max-age=31536000,immutable")
 	assetContentType := af.contentType
 	if !strings.Contains(assetContentType, "charset=") {
@@ -153,7 +157,13 @@ func (*goBlog) serveAssetFile(w http.ResponseWriter, af *assetFile) {
 	}
 	w.Header().Set(contentType, assetContentType)
 	addCDNCacheableHeader(w.Header(), assetContentType)
-	_, _ = w.Write(af.body)
+	etag := af.sha256hex
+	if etag == "" {
+		sum := sha256.Sum256(af.body)
+		etag = hex.EncodeToString(sum[:])
+	}
+	w.Header().Set("ETag", `"`+etag+`"`)
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(af.body))
 }
 
 // isAssetPath reports whether the given request path is a compiled asset file path.
