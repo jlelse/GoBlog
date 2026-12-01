@@ -6,7 +6,12 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/bcrypt"
 )
+
+func init() {
+	bcryptCost = bcrypt.MinCost
+}
 
 func Test_passwordHashing(t *testing.T) {
 	t.Run("Hash and verify password", func(t *testing.T) {

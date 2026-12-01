@@ -18,7 +18,9 @@ ADD logo/ /app/logo/
 
 FROM buildbase AS build
 
-RUN go build -ldflags '-w -s' -o GoBlog
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    --mount=type=cache,target=/go/pkg/mod \
+    go build -ldflags '-w -s' -o GoBlog
 
 FROM build AS test
 

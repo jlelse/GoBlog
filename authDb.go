@@ -13,11 +13,13 @@ import (
 )
 
 const (
-	bcryptCost = 12
 	// Settings keys for auth data
 	passwordHashSettingsKey = "passwordhash"
 	totpSecretSettingsKey   = "totpsecret"
 )
+
+// bcryptCost is a variable so tests can use a lower cost
+var bcryptCost = 12
 
 // Password functions
 
