@@ -101,6 +101,8 @@ hooks:
   - echo Hourly
   prestart: # Commands to execute when starting
   - echo Start
+  cacheclear: # Commands to execute after clearing the cache, e.g. to purge a CDN cache
+  - curl -fsS -X POST -H "AccessKey: your-bunny-api-key" https://api.bunny.net/pullzone/123456/purgeCache
   # Post hooks (you can use .URL (URL string) or .Post (post object) as text/template objects)
   postpost: # Commands to execute after creating a new post
   - echo Created new post at {{.URL}}

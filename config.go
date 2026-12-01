@@ -249,9 +249,10 @@ type configOIDC struct {
 }
 
 type configHooks struct {
-	Shell    string   `mapstructure:"shell"`
-	Hourly   []string `mapstructure:"hourly"`
-	PreStart []string `mapstructure:"prestart"`
+	Shell      string   `mapstructure:"shell"`
+	Hourly     []string `mapstructure:"hourly"`
+	PreStart   []string `mapstructure:"prestart"`
+	CacheClear []string `mapstructure:"cacheclear"`
 	// Can use template
 	PostPost     []string `mapstructure:"postpost"`
 	PostUpdate   []string `mapstructure:"postupdate"`

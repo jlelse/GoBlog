@@ -162,3 +162,15 @@ func (a *goBlog) executeHookCommand(hookType, shell, cmd string) {
 		a.info("Hook output", "out", string(out))
 	}
 }
+
+// cacheClearHooks runs the configured shell commands after the internal cache was cleared,
+// for example to purge a CDN cache. They run in the background and never block the cache clear.
+func (a *goBlog) cacheClearHooks() {
+	if a.cfg == nil || a.cfg.Hooks == nil {
+		return
+	}
+	hc := a.cfg.Hooks
+	for _, cmd := range hc.CacheClear {
+		go a.executeHookCommand("cache-clear", hc.Shell, cmd)
+	}
+}

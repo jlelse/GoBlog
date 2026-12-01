@@ -25,7 +25,7 @@ For every available option with detailed explanations, see [`example-config.yml`
 | `user` | Credentials, profile, 2FA, app passwords, identity |
 | `oidc` | OpenID Connect (e.g. Pocket ID) login |
 | `blogs` | Multiple blog configuration |
-| `hooks` | Shell commands on events |
+| `hooks` | Shell commands on events, including cache clears |
 | `plugins` | Runtime plugin system (iXGo) |
 | `micropub` | Micropub parameters and media storage |
 | `activityPub` | ActivityPub/Fediverse settings |
@@ -39,6 +39,22 @@ For every available option with detailed explanations, see [`example-config.yml`
 | `robotstxt` | Block specific bots |
 | `pprof` | Developer profiling |
 | `debug` | Verbose logging |
+
+## Cache Clear Hooks
+
+GoBlog can run shell commands whenever its internal cache is cleared. This is useful to purge a CDN cache, for example a bunny.net pull zone, so that the CDN serves the updated content after a post is changed. The commands are configured in the existing `hooks` section.
+
+```yaml
+hooks:
+  shell: /bin/bash
+  cacheclear:
+    - curl -fsS -X POST -H "AccessKey: your-bunny-api-key" https://api.bunny.net/pullzone/123456/purgeCache
+```
+
+- **`cacheclear`**: List of shell commands to execute after the cache is cleared. Each command runs with the configured `shell` and gets the same environment as the other hooks.
+- **`shell`**: Shell used to execute the commands, defaults to `/bin/bash`.
+
+Any command can be used, so the hooks work with every CDN or service that offers a CLI or HTTP API. Hooks run in the background, so they never block clearing the cache or serving requests. Command errors and output are only logged.
 
 ## YAML vs UI Settings
 

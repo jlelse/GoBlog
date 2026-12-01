@@ -52,6 +52,7 @@ func (a *goBlog) initCache() {
 func (a *goBlog) purgeCache() {
 	a.initCache()
 	a.cache.purge()
+	a.cacheClearHooks()
 }
 
 func cacheLoggedIn(next http.Handler) http.Handler {
