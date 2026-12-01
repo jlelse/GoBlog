@@ -153,12 +153,13 @@ func TestPublicRoutesCDNCache(t *testing.T) {
 	assert.Equal(t, contenttype.JSUTF8, jsContentType)
 	assert.Equal(t, contenttype.JSUTF8, request("/-/leaflet/leaflet.js", nil).Header().Get(contentType))
 
-	// Assets compiled after the router was built are served through the fallback
-	// handler, which also goes through the response cache.
+	// Assets compiled after the router was built are served directly by the
+	// fallback asset handler with the same immutable headers.
 	require.NoError(t, app.compileAsset("late.js", strings.NewReader("console.log('late')")))
 	lateAsset := request(app.assetFileName("late.js"), nil)
 	require.Equal(t, http.StatusOK, lateAsset.Code)
 	assert.Equal(t, cdnCacheableAsset, lateAsset.Header().Get(cdnCacheableHeader))
+	assert.Equal(t, "public,max-age=31536000,immutable", lateAsset.Header().Get(cacheControl))
 	lateETag := lateAsset.Header().Get("ETag")
 	require.NotEmpty(t, lateETag)
 

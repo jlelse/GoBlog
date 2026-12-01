@@ -403,7 +403,7 @@ func (a *goBlog) servePostsAliasesRedirects() http.HandlerFunc {
 			}
 		}
 		// No post, check template assets (dynamically registered), regex redirects or serve 404 error
-		alice.New(publicCache, a.CacheMiddleware, a.checkTemplateAssets, a.checkRegexRedirects).ThenFunc(a.serve404).ServeHTTP(w, r)
+		alice.New(publicCache, a.checkTemplateAssets, a.CacheMiddleware, a.checkRegexRedirects).ThenFunc(a.serve404).ServeHTTP(w, r)
 	}
 }
 
