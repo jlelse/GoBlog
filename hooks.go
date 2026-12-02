@@ -19,6 +19,14 @@ func (a *goBlog) preStartHooks() {
 	}
 }
 
+func (a *goBlog) clearCacheHooks() {
+	if cfg := a.cfg.Hooks; cfg != nil {
+		for _, cmd := range cfg.ClearCache {
+			go a.executeHookCommand("clear-cache", cfg.Shell, cmd)
+		}
+	}
+}
+
 type postHookFunc func(*post)
 
 func (a *goBlog) postPostHooks(p *post) {

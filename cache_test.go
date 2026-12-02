@@ -5,11 +5,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.goblog.app/app/pkgs/bodylimit"
 	cpkg "go.goblog.app/app/pkgs/cache"
 )
@@ -109,6 +112,31 @@ func Test_cache_purge_nil(t *testing.T) {
 
 	c = &cache{c: nil}
 	c.purge()
+}
+
+func TestPurgeCacheRunsConfiguredHookWithCacheDisabled(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "cache-cleared")
+	t.Setenv("GOBLOG_TEST_CACHE_HOOK_MARKER", marker)
+	configPath := filepath.Join(dir, "config.yml")
+	require.NoError(t, os.WriteFile(configPath, []byte(`
+cache:
+  enable: false
+hooks:
+  shell: /bin/sh
+  clearcache:
+    - 'printf cleared > "$GOBLOG_TEST_CACHE_HOOK_MARKER"'
+`), 0600))
+
+	app := &goBlog{}
+	require.NoError(t, app.loadConfigFile(configPath))
+	app.purgeCache()
+
+	assert.Nil(t, app.cache)
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(marker)
+		return err == nil && string(data) == "cleared"
+	}, 5*time.Second, 10*time.Millisecond)
 }
 
 func Test_etagMatches(t *testing.T) {

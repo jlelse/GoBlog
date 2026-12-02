@@ -101,6 +101,8 @@ hooks:
   - echo Hourly
   prestart: # Commands to execute when starting
   - echo Start
+  clearcache: # Commands to run asynchronously on cache invalidation (e.g. to purge a CDN)
+  - echo Cache cleared
   # Post hooks (you can use .URL (URL string) or .Post (post object) as text/template objects)
   postpost: # Commands to execute after creating a new post
   - echo Created new post at {{.URL}}

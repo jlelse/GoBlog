@@ -14,6 +14,9 @@ hooks:
   prestart:
     - echo "Starting GoBlog"
 
+  clearcache:
+    - /usr/local/bin/purge-cdn-cache
+
   postpost:
     - echo "New post at {{.URL}}"
 
@@ -26,6 +29,8 @@ hooks:
   postundelete:
     - echo "Undeleted {{.URL}}"
 ```
+
+The `clearcache` hook runs commands asynchronously after GoBlog invalidates its response cache, for example after saving a post or changing blog settings. It also runs when GoBlog's response cache is disabled, so you can use it to purge a CDN independently.
 
 Post hooks receive template variables:
 - `.URL` (string): The post's URL
