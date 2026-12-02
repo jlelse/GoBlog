@@ -418,3 +418,28 @@ func Test_profileImageIconRoutes(t *testing.T) {
 		assert.Equal(t, "image/png", http.DetectContentType(rr.Body.Bytes()))
 	}
 }
+
+func Test_profileImageVersionedCacheControl(t *testing.T) {
+	app := &goBlog{cfg: createDefaultTestConfig(t)}
+	require.NoError(t, app.initConfig(false))
+	require.NoError(t, app.initTemplateAssets())
+	require.NoError(t, app.initTemplateStrings())
+	require.NoError(t, os.WriteFile(app.cfg.User.ProfileImageFile, defaultLogo, 0o644))
+	app.resetProfileImageHash()
+	hash := app.profileImageHash()
+	require.NotEqual(t, profileImageNoImageHash, hash)
+	handler := app.buildRouter()
+
+	request := func(query string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/profile.jpg?s=96"+query, nil)
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		require.Equal(t, http.StatusOK, res.Code)
+		return res
+	}
+
+	assert.Equal(t, immutableCacheControl, request("&v="+hash).Header().Get(cacheControl))
+	assert.Equal(t, "public,no-cache", request("").Header().Get(cacheControl))
+	assert.Equal(t, "public,no-cache", request("&v=stale").Header().Get(cacheControl))
+	assert.Equal(t, immutableCacheControl, request("&v="+hash).Header().Get(cacheControl))
+}

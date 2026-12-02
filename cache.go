@@ -26,18 +26,20 @@ const (
 )
 
 const (
-	cacheLoggedInKey   contextKey = "cacheLoggedIn"
-	cacheExpirationKey contextKey = "cacheExpiration"
-	publicCacheKey     contextKey = "publicCache"
-	cacheControl                  = "Cache-Control"
-	cdnCacheableHeader            = "X-GoBlog-Cacheable"
-	cdnCacheableHTML              = "public-html"
-	cdnCacheableFeed              = "public-feed"
-	cdnCacheableJSON              = "public-json"
-	cdnCacheableXML               = "public-xml"
-	cdnCacheableText              = "public-text"
-	cdnCacheableImage             = "public-image"
-	cdnCacheableAsset             = "public-asset"
+	cacheLoggedInKey      contextKey = "cacheLoggedIn"
+	cacheExpirationKey    contextKey = "cacheExpiration"
+	cacheImmutableKey     contextKey = "cacheImmutable"
+	publicCacheKey        contextKey = "publicCache"
+	cacheControl                     = "Cache-Control"
+	immutableCacheControl            = "public,max-age=31536000,immutable"
+	cdnCacheableHeader               = "X-GoBlog-Cacheable"
+	cdnCacheableHTML                 = "public-html"
+	cdnCacheableFeed                 = "public-feed"
+	cdnCacheableJSON                 = "public-json"
+	cdnCacheableXML                  = "public-xml"
+	cdnCacheableText                 = "public-text"
+	cdnCacheableImage                = "public-image"
+	cdnCacheableAsset                = "public-asset"
 )
 
 type cache struct {
@@ -168,7 +170,11 @@ func (a *goBlog) serveCachedResponse(w http.ResponseWriter, r *http.Request, ci 
 	header.Set("ETag", ci.eTag)
 	header.Del(cdnCacheableHeader)
 	if canStoreResponse(header) {
-		header.Set(cacheControl, "public,no-cache")
+		if immutable, _ := r.Context().Value(cacheImmutableKey).(bool); immutable {
+			header.Set(cacheControl, immutableCacheControl)
+		} else {
+			header.Set(cacheControl, "public,no-cache")
+		}
 		public, _ := r.Context().Value(publicCacheKey).(bool)
 		if public && ci.code == http.StatusOK &&
 			len(r.Header.Values("Cookie")) == 0 && len(r.Header.Values("Authorization")) == 0 {

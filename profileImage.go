@@ -73,6 +73,9 @@ func (a *goBlog) serveProfileImage(format profileImageFormat) http.HandlerFunc {
 		}
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
+		if immutable, _ := r.Context().Value(cacheImmutableKey).(bool); immutable {
+			w.Header().Set(cacheControl, immutableCacheControl)
+		}
 		// Get requested size
 		width, height := 0, 0
 		sizeFormValue := r.FormValue("s") //nolint:gosec
@@ -116,6 +119,23 @@ func (a *goBlog) serveProfileImageSize(format profileImageFormat, size int) http
 		r.Form = nil
 		handler(w, r)
 	}
+}
+
+// versionedProfileImageCache marks requests for the current profile image version
+// as immutable, so browsers and CDNs can cache them long-term.
+func (a *goBlog) versionedProfileImageCache(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case profileImagePathJPEG, profileImagePathPNG, profileImagePathAVIF:
+		default:
+			next.ServeHTTP(w, r)
+			return
+		}
+		if hash := a.profileImageHash(); hash != profileImageNoImageHash && r.URL.Query().Get("v") == hash {
+			r = r.WithContext(context.WithValue(r.Context(), cacheImmutableKey, true))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (a *goBlog) serveProfileImageViaImgproxy(w http.ResponseWriter, _ *http.Request, format profileImageFormat, width, height int) (err error) {
