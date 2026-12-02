@@ -261,7 +261,7 @@ func Test_hasProfileImage(t *testing.T) {
 	t.Run("returns true when profile image exists", func(t *testing.T) {
 		err := os.WriteFile(app.cfg.User.ProfileImageFile, defaultLogo, 0o644)
 		require.NoError(t, err)
-		app.profileImageHashGroup = nil
+		app.resetProfileImageHash()
 		assert.True(t, app.hasProfileImage())
 	})
 }
@@ -277,7 +277,7 @@ func Test_profileImageHash(t *testing.T) {
 	t.Run("returns hash when file exists", func(t *testing.T) {
 		err := os.WriteFile(app.cfg.User.ProfileImageFile, defaultLogo, 0o644)
 		require.NoError(t, err)
-		app.profileImageHashGroup = nil
+		app.resetProfileImageHash()
 		hash := app.profileImageHash()
 		assert.NotEqual(t, profileImageNoImageHash, hash)
 		assert.Len(t, hash, 64)

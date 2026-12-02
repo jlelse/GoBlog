@@ -9,6 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func Test_readPoolLimit(t *testing.T) {
+	limit := readPoolLimit()
+	assert.GreaterOrEqual(t, limit, 8)
+	assert.LessOrEqual(t, limit, 64)
+}
+
 func Test_database(t *testing.T) {
 	t.Run("Basic Database Test", func(t *testing.T) {
 		app := &goBlog{

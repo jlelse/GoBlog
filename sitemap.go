@@ -145,7 +145,7 @@ func (a *goBlog) serveSitemapBlogPosts(w http.ResponseWriter, r *http.Request) {
 	sm := sitemap.New()
 	// Request posts
 	blog, _ := a.getBlog(r)
-	posts, _ := a.getPosts(&postsRequestConfig{
+	posts, _ := a.getPostsContext(r.Context(), &postsRequestConfig{
 		status:             []postStatus{statusPublished},
 		visibility:         []postVisibility{visibilityPublic},
 		blogs:              []string{blog},

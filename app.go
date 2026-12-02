@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"code.superseriousbusiness.org/httpsig"
 	shutdowner "git.jlel.se/jlelse/go-shutdowner"
@@ -34,7 +35,9 @@ type goBlog struct {
 	webfingerResources map[string]*configBlog
 	webfingerAccts     map[string]string
 	apUserHandle       map[string]string
+	apSendInterval     time.Duration
 	// Assets
+	assetMu        sync.RWMutex
 	assetFileNames map[string]string
 	assetFiles     map[string]*assetFile
 	assetPathSet   map[string]bool
@@ -68,7 +71,8 @@ type goBlog struct {
 	// HTTP Client with SSRF protection, for requests to user- or remote-controlled URLs
 	ssrfHTTPClient *http.Client
 	// HTTP Routers
-	d http.Handler
+	routerMu sync.RWMutex
+	d        http.Handler
 	// IndexNow
 	inKey  []byte
 	inLoad sync.Once
@@ -100,7 +104,7 @@ type goBlog struct {
 	pluginWG     sync.WaitGroup
 	// Profile image
 	profileImageHashString string
-	profileImageHashGroup  *sync.Once
+	profileImageHashMu     sync.Mutex
 	profileImageSecret     string
 	// Reactions
 	reactionsInit  sync.Once

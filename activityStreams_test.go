@@ -412,7 +412,7 @@ func Test_toApPerson_WithProfileImage(t *testing.T) {
 	err = os.WriteFile(tempFile, []byte{}, 0644)
 	require.NoError(t, err)
 	app.cfg.User.ProfileImageFile = tempFile
-	app.profileImageHashGroup = nil // Reset to recompute hash
+	app.resetProfileImageHash()
 
 	person := app.toApPerson("testblog", "")
 

@@ -139,6 +139,6 @@ func (a *goBlog) checkCaptcha(w http.ResponseWriter, r *http.Request) bool {
 		origReq.AddCookie(captchaCookie)
 	}
 	// Serve original request
-	a.d.ServeHTTP(w, origReq)
+	a.getRouter().ServeHTTP(w, origReq)
 	return true
 }

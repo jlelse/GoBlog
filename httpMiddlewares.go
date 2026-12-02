@@ -147,6 +147,8 @@ func (b *cspBuilder) value() string {
 // all currently registered assets.
 func (b *cspBuilder) build() string {
 	a := b.app
+	a.assetMu.RLock()
+	defer a.assetMu.RUnlock()
 	styleSrcList := make([]src.SourceVal, 0, 1+len(a.assetFileNames)+len(a.cfg.Server.CSPDomains))
 	styleSrcList = append(styleSrcList, src.Self())
 	scriptSrcList := make([]src.SourceVal, 0, len(a.assetFileNames)+len(bundleHashes)+len(a.cfg.Server.CSPDomains))

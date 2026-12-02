@@ -67,7 +67,7 @@ func validPostVisibility(v postVisibility) bool {
 }
 
 func (a *goBlog) servePost(w http.ResponseWriter, r *http.Request) {
-	p, err := a.getPost(r.URL.Path)
+	p, err := a.getPostContext(r.Context(), r.URL.Path)
 	if errors.Is(err, errPostNotFound) {
 		a.serve404(w, r)
 		return

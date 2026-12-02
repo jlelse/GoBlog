@@ -48,7 +48,7 @@ func (a *goBlog) serveTaxonomyValue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Get value from DB
-	row, err := a.db.QueryRow(
+	row, err := a.db.QueryRowContext(r.Context(),
 		"select value from post_parameters where parameter = @tax and urlize(value) = @taxValue limit 1",
 		sql.Named("tax", tax.Name), sql.Named("taxValue", taxValueParam),
 	)

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +17,12 @@ import (
 	"go.goblog.app/app/pkgs/bufferpool"
 	c "go.goblog.app/app/pkgs/cache"
 	"go.goblog.app/app/pkgs/contenttype"
+	"go.goblog.app/app/pkgs/httpcompress"
+)
+
+const (
+	minCompressedBody = 512
+	maxCompressedBody = 1 << 20
 )
 
 const (
@@ -44,7 +51,7 @@ func (a *goBlog) initCache() {
 			return
 		}
 		a.cache = &cache{
-			c: c.New[string, *cacheItem](time.Minute, 20*bodylimit.MB),
+			c: c.New[string, *cacheItem](time.Minute, 40*bodylimit.MB),
 		}
 	})
 }
@@ -169,13 +176,40 @@ func (a *goBlog) serveCachedResponse(w http.ResponseWriter, r *http.Request, ci 
 		}
 	}
 
+	encoding := ""
+	if header.Get("Content-Encoding") == "" {
+		encoding = httpcompress.Encoding(w)
+	}
+
+	// A 304 has no body, but its validator must match the one the 200 would send.
 	if ci.code == http.StatusOK && etagMatches(r.Header.Values("If-None-Match"), ci.eTag) {
+		if encoding != "" && httpcompress.Compressible(header.Get(contentType)) {
+			header.Set("ETag", "W/"+ci.eTag)
+		}
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 
+	body := ci.body
+	if encoding != "" {
+		var encoded []byte
+		switch encoding {
+		case "zstd":
+			encoded = ci.zstd
+		case "gzip":
+			encoded = ci.gzip
+		}
+		if encoded != nil {
+			body = encoded
+			header.Set("Content-Encoding", encoding)
+			header.Set("ETag", "W/"+ci.eTag)
+		}
+	}
+	if ci.code == http.StatusOK {
+		header.Set("Content-Length", strconv.Itoa(len(body)))
+	}
 	w.WriteHeader(ci.code)
-	_, _ = w.Write(ci.body)
+	_, _ = w.Write(body)
 }
 
 func (c *cache) getOrCreateCache(key string, next http.Handler, r *http.Request) *cacheItem {
@@ -288,6 +322,11 @@ func (c *cache) saveCache(key string, item *cacheItem) {
 	ttl := 6 * time.Hour
 	if item.expiration > 0 {
 		ttl = time.Duration(item.expiration) * time.Second
+	}
+	if len(item.body) >= minCompressedBody && len(item.body) <= maxCompressedBody &&
+		httpcompress.Compressible(item.header.Get(contentType)) {
+		item.gzip, _ = httpcompress.Encode("gzip", item.body)
+		item.zstd, _ = httpcompress.Encode("zstd", item.body)
 	}
 	c.c.Set(key, item, ttl, item.cost())
 }

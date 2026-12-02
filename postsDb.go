@@ -648,7 +648,7 @@ func buildPostsQuery(c *postsRequestConfig, selection string) (query string, arg
 	return queryBuilder.String(), args, nil
 }
 
-func (db *database) loadPostParameters(posts []*post, parameters ...string) (err error) {
+func (db *database) loadPostParameters(ctx context.Context, posts []*post, parameters ...string) (err error) {
 	if len(posts) == 0 {
 		return nil
 	}
@@ -686,7 +686,7 @@ func (db *database) loadPostParameters(posts []*post, parameters ...string) (err
 	// Order
 	queryBuilder.WriteString(" order by id")
 	// Query
-	rows, err := db.Query(queryBuilder.String(), sqlArgs...)
+	rows, err := db.QueryContext(ctx, queryBuilder.String(), sqlArgs...)
 	if err != nil {
 		return err
 	}
@@ -736,16 +736,22 @@ func withSearchFallback[T any](config *postsRequestConfig, query func(*postsRequ
 }
 
 func (a *goBlog) getPosts(config *postsRequestConfig) ([]*post, error) {
-	return withSearchFallback(config, a.queryPosts)
+	return a.getPostsContext(context.Background(), config)
 }
 
-func (a *goBlog) queryPosts(config *postsRequestConfig) (posts []*post, err error) {
+func (a *goBlog) getPostsContext(ctx context.Context, config *postsRequestConfig) ([]*post, error) {
+	return withSearchFallback(config, func(c *postsRequestConfig) ([]*post, error) {
+		return a.queryPosts(ctx, c)
+	})
+}
+
+func (a *goBlog) queryPosts(ctx context.Context, config *postsRequestConfig) (posts []*post, err error) {
 	// Query posts
 	query, queryParams, err := buildPostsQuery(config, "path, coalesce(content, ''), coalesce(published, ''), coalesce(updated, ''), blog, coalesce(section, ''), status, visibility, priority")
 	if err != nil {
 		return nil, err
 	}
-	rows, err := a.db.Query(query, queryParams...)
+	rows, err := a.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -778,7 +784,7 @@ func (a *goBlog) queryPosts(config *postsRequestConfig) (posts []*post, err erro
 		return nil, err
 	}
 	if !config.fetchWithoutParams {
-		err = a.db.loadPostParameters(posts, config.fetchParams...)
+		err = a.db.loadPostParameters(ctx, posts, config.fetchParams...)
 		if err != nil {
 			return nil, err
 		}
@@ -795,7 +801,11 @@ func (a *goBlog) queryPosts(config *postsRequestConfig) (posts []*post, err erro
 }
 
 func (a *goBlog) getPost(path string) (*post, error) {
-	posts, err := a.getPosts(&postsRequestConfig{path: path, limit: 1})
+	return a.getPostContext(context.Background(), path)
+}
+
+func (a *goBlog) getPostContext(ctx context.Context, path string) (*post, error) {
+	posts, err := a.getPostsContext(ctx, &postsRequestConfig{path: path, limit: 1})
 	if err != nil {
 		return nil, err
 	} else if len(posts) == 0 {

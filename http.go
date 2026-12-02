@@ -31,11 +31,7 @@ const (
 	altAddressKey contextKey = "altAddress"
 )
 
-func (a *goBlog) startServer() (err error) {
-	a.info("Start server(s)...")
-	// Load router
-	a.reloadRouter()
-	// Set basic middlewares
+func (a *goBlog) serverHandler() http.Handler {
 	h := alice.New()
 	h = h.Append(bodylimit.BodyLimit(100 * bodylimit.MB))
 	h = h.Append(middleware.Heartbeat(pingPath))
@@ -47,9 +43,19 @@ func (a *goBlog) startServer() (err error) {
 		h = h.Append(a.securityHeaders)
 	}
 	// Finally...
-	finalHandler := h.Then(a.wrapPluginMiddlewares(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		a.d.ServeHTTP(w, r)
+	return h.Then(a.wrapPluginMiddlewares(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if router := a.getRouter(); router != nil {
+			router.ServeHTTP(w, r)
+			return
+		}
+		a.serveError(w, r, "", http.StatusServiceUnavailable)
 	})))
+}
+
+func (a *goBlog) startServer() (err error) {
+	a.info("Start server(s)...")
+	a.reloadRouter()
+	finalHandler := a.serverHandler()
 	// Start Onion service
 	if a.cfg.Server.Tor {
 		go func() {
@@ -148,7 +154,18 @@ const (
 )
 
 func (a *goBlog) reloadRouter() {
-	a.d = a.buildRouter()
+	router := a.buildRouter()
+	a.routerMu.Lock()
+	a.d = router
+	a.routerMu.Unlock()
+}
+
+// getRouter returns the current router. It is safe to call while reloadRouter
+// swaps it.
+func (a *goBlog) getRouter() http.Handler {
+	a.routerMu.RLock()
+	defer a.routerMu.RUnlock()
+	return a.d
 }
 
 func (a *goBlog) serveReloadRouter(w http.ResponseWriter, r *http.Request) {
@@ -318,18 +335,26 @@ func (a *goBlog) wrapPluginRouteHandler(route plugintypes.Route) http.Handler {
 }
 
 func (a *goBlog) servePostsAliasesRedirects() http.HandlerFunc {
-	// Private mode
 	alicePrivate := alice.New(a.privateModeHandler)
-	// Return handler func
-	return func(w http.ResponseWriter, r *http.Request) {
-		// Only allow GET requests
-		if r.Method != http.MethodGet {
-			a.serveNotAllowed(w, r)
-			return
+	publicPost := alicePrivate.Append(a.checkActivityStreamsRequest, a.CacheMiddleware).ThenFunc(a.servePost)
+	protectedPost := a.authMiddleware(http.HandlerFunc(a.servePost))
+	gone := alicePrivate.Append(a.CacheMiddleware).ThenFunc(a.serve410)
+	fallback := alice.New(publicCache, a.checkTemplateAssets, a.CacheMiddleware, a.checkRegexRedirects).ThenFunc(a.serve404)
+
+	type route struct {
+		kind, value, visibility, blog string
+		status                        int
+	}
+	// Limit just the routing query; rendering can issue further reads.
+	slots := make(chan struct{}, readPoolLimit())
+	lookup := func(ctx context.Context, path string) (result route, err error) {
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		case <-ctx.Done():
+			return result, ctx.Err()
 		}
-		// Check if post or alias
-		path := r.URL.Path
-		row, err := a.db.QueryRowContext(r.Context(), `
+		row, err := a.db.QueryRowContext(ctx, `
 		-- normal posts
 		select 'post', status, visibility, 200, blog from posts where path = @path
 		union all
@@ -345,13 +370,18 @@ func (a *goBlog) servePostsAliasesRedirects() http.HandlerFunc {
 		limit 1
 		`, sql.Named("path", path))
 		if err != nil {
-			a.error("Failed to query posts/aliases/redirects", "err", err)
-			a.serveError(w, r, "", http.StatusInternalServerError)
+			return result, err
+		}
+		err = row.Scan(&result.kind, &result.value, &result.visibility, &result.status, &result.blog)
+		return result, err
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			a.serveNotAllowed(w, r)
 			return
 		}
-		var pathType, value1, value2, postBlog string
-		var status int
-		err = row.Scan(&pathType, &value1, &value2, &status, &postBlog)
+		path := r.URL.Path
+		match, err := lookup(r.Context(), path)
 		if err != nil {
 			if !errors.Is(err, sql.ErrNoRows) {
 				// Error
@@ -362,21 +392,21 @@ func (a *goBlog) servePostsAliasesRedirects() http.HandlerFunc {
 			// No result, continue...
 		} else {
 			// Found post or alias
-			switch pathType {
+			switch match.kind {
 			case "post":
 				// Check status
-				switch postStatus(value1) {
+				switch postStatus(match.value) {
 				case statusPublished:
 					// Check visibility
-					visibility := postVisibility(value2)
+					visibility := postVisibility(match.visibility)
 					switch visibility {
 					case visibilityPublic, visibilityUnlisted:
-						if visibility == visibilityPublic && path != a.getRelativePath(postBlog, "") {
+						if visibility == visibilityPublic && path != a.getRelativePath(match.blog, "") {
 							r = r.WithContext(context.WithValue(r.Context(), publicCacheKey, true))
 						}
-						alicePrivate.Append(a.checkActivityStreamsRequest, a.CacheMiddleware).ThenFunc(a.servePost).ServeHTTP(w, r)
+						publicPost.ServeHTTP(w, r)
 					default: // private, etc.
-						alice.New(a.authMiddleware).ThenFunc(a.servePost).ServeHTTP(w, r)
+						protectedPost.ServeHTTP(w, r)
 					}
 					return
 				case statusPublishedDeleted:
@@ -384,52 +414,52 @@ func (a *goBlog) servePostsAliasesRedirects() http.HandlerFunc {
 						a.servePost(w, r)
 						return
 					}
-					alicePrivate.Append(a.CacheMiddleware).ThenFunc(a.serve410).ServeHTTP(w, r)
+					gone.ServeHTTP(w, r)
 					return
 				default: // draft, scheduled, etc.
-					alice.New(a.authMiddleware).ThenFunc(a.servePost).ServeHTTP(w, r)
+					protectedPost.ServeHTTP(w, r)
 					return
 				}
 			case "alias":
 				// Is alias, redirect
 				alicePrivate.Append(cacheLoggedIn, a.CacheMiddleware).ThenFunc(func(w http.ResponseWriter, r *http.Request) {
-					http.Redirect(w, r, value1, status)
+					http.Redirect(w, r, match.value, match.status)
 				}).ServeHTTP(w, r)
 				return
 			case "deleted":
 				// Is deleted, serve 410
-				alicePrivate.Append(a.CacheMiddleware).ThenFunc(a.serve410).ServeHTTP(w, r)
+				gone.ServeHTTP(w, r)
 				return
 			}
 		}
 		// No post, check template assets (dynamically registered), regex redirects or serve 404 error
-		alice.New(publicCache, a.checkTemplateAssets, a.CacheMiddleware, a.checkRegexRedirects).ThenFunc(a.serve404).ServeHTTP(w, r)
+		fallback.ServeHTTP(w, r)
 	}
 }
 
 func (a *goBlog) getAppRouter() http.Handler {
 	for {
 		// Wait until router is ready
-		if a.d == nil {
-			time.Sleep(time.Millisecond * 100)
-		} else {
-			break
+		if router := a.getRouter(); router != nil {
+			return router
 		}
+		time.Sleep(time.Millisecond * 100)
 	}
-	return a.d
 }
 
 // Middleware that checks if the request is to an alt address.
 func (a *goBlog) checkAltAddress(next http.Handler) http.Handler {
+	hosts := make(map[string]string, len(a.cfg.Server.AltAddresses))
+	for _, address := range a.cfg.Server.AltAddresses {
+		host := getHost(address)
+		if _, ok := hosts[host]; !ok {
+			hosts[host] = address
+		}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		altAddress := ""
 		if r.Host != "" {
-			for _, aa := range a.cfg.Server.AltAddresses {
-				if r.Host == getHost(aa) {
-					altAddress = aa
-					break
-				}
-			}
+			altAddress = hosts[r.Host]
 		}
 		if altAddress != "" {
 			// Allow ActivityStreams requests

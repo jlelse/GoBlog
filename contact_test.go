@@ -58,20 +58,21 @@ func Test_contact(t *testing.T) {
 	app.sendContactSubmission(rec, req.WithContext(context.WithValue(req.Context(), blogKey, "en")))
 	require.Equal(t, http.StatusOK, rec.Code)
 
-	// Wait a second
-	time.Sleep(500 * time.Millisecond)
+	// Wait until the mail was sent
+	var values mocksmtp.Snapshot
+	require.Eventually(t, func() bool {
+		values = rd.Snapshot()
+		return len(values.Datas) == 1
+	}, 5*time.Second, 10*time.Millisecond)
 
 	// Check sent mail
-	assert.Contains(t, rd.Usernames, "user")
-	assert.Contains(t, rd.Passwords, "pass")
-	assert.Contains(t, rd.Froms, "from@example.org")
-	assert.Contains(t, rd.Rcpts, "to@example.org")
-	if assert.Len(t, rd.Datas, 1) {
-		assert.Contains(t, string(rd.Datas[0]), "This is a test contact message")
-		assert.Contains(t, string(rd.Datas[0]), "test@example.net")
-		assert.Contains(t, string(rd.Datas[0]), "https://test.example.com")
-		assert.Contains(t, string(rd.Datas[0]), "Test User")
-		assert.Contains(t, string(rd.Datas[0]), "Neue Kontaktnachricht")
-	}
-
+	assert.Contains(t, values.Usernames, "user")
+	assert.Contains(t, values.Passwords, "pass")
+	assert.Contains(t, values.Froms, "from@example.org")
+	assert.Contains(t, values.Rcpts, "to@example.org")
+	assert.Contains(t, string(values.Datas[0]), "This is a test contact message")
+	assert.Contains(t, string(values.Datas[0]), "test@example.net")
+	assert.Contains(t, string(values.Datas[0]), "https://test.example.com")
+	assert.Contains(t, string(values.Datas[0]), "Test User")
+	assert.Contains(t, string(values.Datas[0]), "Neue Kontaktnachricht")
 }

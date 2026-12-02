@@ -238,7 +238,7 @@ func (a *goBlog) prepareAndServeOriginalRequest(w http.ResponseWriter, r *http.R
 	_ = json.NewDecoder(headerDecoder).Decode(&origReq.Header)
 	// Serve original request
 	setLoggedIn(origReq, true)
-	a.d.ServeHTTP(w, origReq)
+	a.getRouter().ServeHTTP(w, origReq)
 }
 
 func (a *goBlog) getDefaultPostStates(r *http.Request) (status []postStatus, visibility []postVisibility) {

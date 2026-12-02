@@ -1,6 +1,7 @@
 package main
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -10,7 +11,7 @@ import (
 
 func Test_postsScheduler(t *testing.T) {
 
-	updateHook, postHook := 0, 0
+	var updateHook, postHook atomic.Int32
 
 	app := &goBlog{
 		cfg: createDefaultTestConfig(t),
@@ -24,10 +25,10 @@ func Test_postsScheduler(t *testing.T) {
 		},
 	}
 	app.pPostHooks = append(app.pPostHooks, func(p *post) {
-		postHook++
+		postHook.Add(1)
 	})
 	app.pUpdateHooks = append(app.pUpdateHooks, func(p *post) {
-		updateHook++
+		updateHook.Add(1)
 	})
 
 	_ = app.initConfig(false)
@@ -47,8 +48,8 @@ func Test_postsScheduler(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 
-	assert.Equal(t, 0, postHook)
-	assert.Equal(t, 0, updateHook)
+	assert.Equal(t, int32(0), postHook.Load())
+	assert.Equal(t, int32(0), updateHook.Load())
 
 	app.checkScheduledPosts()
 
@@ -56,10 +57,10 @@ func Test_postsScheduler(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, count)
 
-	time.Sleep(time.Second)
-
-	assert.Equal(t, 1, postHook)
-	assert.Equal(t, 0, updateHook)
+	require.Eventually(t, func() bool {
+		return postHook.Load() == 1
+	}, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, int32(0), updateHook.Load())
 
 	// Check that the published post has no updated date
 	p, err := app.db.a.getPost("/test/abc")

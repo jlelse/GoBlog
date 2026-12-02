@@ -6,8 +6,10 @@ import (
 	"errors"
 	"io"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
+	"time"
 	"uuid"
 
 	sqlite "github.com/mattn/go-sqlite3"
@@ -125,10 +127,14 @@ func (a *goBlog) openDatabase(file string, logging, dump bool) (*database, error
 	readParams.Add("_busy_timeout", "1000")
 	readParams.Add("_synchronous", "NORMAL")
 	readParams.Add("_foreign_keys", "true")
+	readParams.Add("_stmt_cache_size", "8")
 	readDb, err := sql.Open(dbDriverName, file+readParams.Encode())
 	if err != nil {
 		return nil, err
 	}
+	readDb.SetMaxOpenConns(readPoolLimit())
+	readDb.SetMaxIdleConns(readPoolLimit())
+	readDb.SetConnMaxIdleTime(time.Minute)
 	if err := readDb.PingContext(context.Background()); err != nil {
 		return nil, err
 	}
@@ -152,6 +158,12 @@ func (a *goBlog) openDatabase(file string, logging, dump bool) (*database, error
 		dumpDb:  dumpDb,
 		debug:   a.cfg.Db != nil && a.cfg.Db.Debug,
 	}, nil
+}
+
+// readPoolLimit bounds read connections: enough to serve a burst on small
+// machines, capped so connections and file descriptors stay bounded.
+func readPoolLimit() int {
+	return min(64, max(8, 2*runtime.GOMAXPROCS(0)))
 }
 
 func checkSQLiteFeatures(db *sql.DB) error {

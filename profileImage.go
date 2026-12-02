@@ -16,7 +16,6 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	_ "embed"
@@ -78,8 +77,7 @@ func (a *goBlog) serveProfileImage(format profileImageFormat) http.HandlerFunc {
 		width, height := 0, 0
 		sizeFormValue := r.FormValue("s") //nolint:gosec
 		re := profileImageSizeRegex
-		if re.MatchString(sizeFormValue) {
-			matches := re.FindStringSubmatch(sizeFormValue)
+		if matches := re.FindStringSubmatch(sizeFormValue); matches != nil {
 			widthIndex := re.SubexpIndex("width")
 			if widthIndex != -1 {
 				width, _ = strconv.Atoi(matches[widthIndex])
@@ -162,13 +160,10 @@ func (a *goBlog) serveProfileImageFallback(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	resizedImage := imaging.Fit(img, width, height, imaging.Lanczos)
-	pr, pw := io.Pipe()
-	go func() {
-		_ = pw.CloseWithError(encode(pw, resizedImage))
-	}()
 	w.Header().Set(contentType, mediaType)
-	_, err = io.Copy(w, pr)
-	_ = pr.CloseWithError(err)
+	if err := encode(w, resizedImage); err != nil {
+		a.error("Failed to encode profile image", "err", err)
+	}
 }
 
 func (a *goBlog) serveProfileImageOriginal(w http.ResponseWriter, r *http.Request) {
@@ -247,25 +242,28 @@ func (a *goBlog) hasProfileImage() bool {
 }
 
 func (a *goBlog) profileImageHash() string {
-	if a.profileImageHashGroup == nil {
-		a.profileImageHashGroup = new(sync.Once)
+	a.profileImageHashMu.Lock()
+	defer a.profileImageHashMu.Unlock()
+	if a.profileImageHashString != "" {
+		return a.profileImageHashString
 	}
-	a.profileImageHashGroup.Do(func() {
-		if _, err := os.Stat(a.cfg.User.ProfileImageFile); err != nil {
-			a.profileImageHashString = profileImageNoImageHash
-			return
-		}
-		hash := sha256.New()
-		file, err := os.Open(a.cfg.User.ProfileImageFile)
-		if err != nil {
-			a.profileImageHashString = profileImageNoImageHash
-			return
-		}
-		_, _ = io.Copy(hash, file)
-		_ = file.Close()
+	a.profileImageHashString = profileImageNoImageHash
+	file, err := os.Open(a.cfg.User.ProfileImageFile)
+	if err != nil {
+		return a.profileImageHashString
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err == nil {
 		a.profileImageHashString = hex.EncodeToString(hash.Sum(nil))
-	})
+	}
 	return a.profileImageHashString
+}
+
+func (a *goBlog) resetProfileImageHash() {
+	a.profileImageHashMu.Lock()
+	defer a.profileImageHashMu.Unlock()
+	a.profileImageHashString = ""
 }
 
 func (a *goBlog) serveUpdateProfileImage(w http.ResponseWriter, r *http.Request) {
@@ -292,7 +290,7 @@ func (a *goBlog) serveUpdateProfileImage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// Reset hash
-	a.profileImageHashGroup = nil
+	a.resetProfileImageHash()
 	// Clear http cache
 	a.purgeCache()
 	// Redirect
@@ -300,11 +298,11 @@ func (a *goBlog) serveUpdateProfileImage(w http.ResponseWriter, r *http.Request)
 }
 
 func (a *goBlog) serveDeleteProfileImage(w http.ResponseWriter, r *http.Request) {
-	a.profileImageHashGroup = nil
 	if err := os.Remove(a.cfg.User.ProfileImageFile); err != nil && !errors.Is(err, os.ErrNotExist) {
 		a.serveError(w, r, "Failed to delete profile image", http.StatusInternalServerError)
 		return
 	}
+	a.resetProfileImageHash()
 	a.purgeCache()
 	http.Redirect(w, r, a.profileImagePath(profileImageFormatJPEG, 0), http.StatusFound)
 }

@@ -91,8 +91,9 @@ func (p *plugin) Prio() int {
 
 // Middleware
 func (p *plugin) Handler(next http.Handler) http.Handler {
+	header := fmt.Sprintf("This is from the demo middleware with prio %d", p.Prio())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Demo", fmt.Sprintf("This is from the demo middleware with prio %d", p.Prio()))
+		w.Header().Set("X-Demo", header)
 		next.ServeHTTP(w, r)
 	})
 }

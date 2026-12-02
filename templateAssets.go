@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/alecthomas/chroma/v3/styles"
 	"go.goblog.app/app/pkgs/bufferpool"
 	"go.goblog.app/app/pkgs/contenttype"
+	"go.goblog.app/app/pkgs/httpcompress"
 	"go.goblog.app/app/pkgs/minify"
 )
 
@@ -26,8 +28,10 @@ const assetsFolder = "templates/assets"
 type assetFile struct {
 	contentType  string
 	body         []byte
+	gzip, zstd   []byte
 	sha256base64 string
-	sha256hex    string
+	etag         string
+	cdnType      string
 }
 
 func (a *goBlog) initTemplateAssets() error {
@@ -92,13 +96,24 @@ func (a *goBlog) compileAsset(name string, read io.Reader) error {
 	case ".css":
 		assetContentType = contenttype.CSS
 	}
+	if !strings.Contains(assetContentType, "charset=") {
+		assetContentType += contenttype.CharsetUtf8Suffix
+	}
 	// Save file
-	a.assetFiles[compiledFileName] = &assetFile{
+	a.assetMu.Lock()
+	defer a.assetMu.Unlock()
+	af := &assetFile{
 		contentType:  assetContentType,
 		body:         body,
 		sha256base64: base64.StdEncoding.EncodeToString(sum[:]),
-		sha256hex:    sumHex,
+		etag:         `"` + sumHex + `"`,
+		cdnType:      cdnCacheableType(assetContentType),
 	}
+	if len(body) >= minCompressedBody && httpcompress.Compressible(assetContentType) {
+		af.gzip, _ = httpcompress.Encode("gzip", body)
+		af.zstd, _ = httpcompress.Encode("zstd", body)
+	}
+	a.assetFiles[compiledFileName] = af
 	// Save mapping of original file name to compiled file name
 	a.assetFileNames[name] = compiledFileName
 	// Track compiled asset paths for allowlist checks
@@ -110,17 +125,27 @@ func (a *goBlog) compileAsset(name string, read io.Reader) error {
 
 // Function for templates
 func (a *goBlog) assetFileName(fileName string) string {
+	a.assetMu.RLock()
+	defer a.assetMu.RUnlock()
 	return "/" + a.assetFileNames[fileName]
 }
 
+func (a *goBlog) namedAsset(fileName string) *assetFile {
+	a.assetMu.RLock()
+	defer a.assetMu.RUnlock()
+	return a.assetFiles[a.assetFileNames[fileName]]
+}
+
 func (a *goBlog) assetFileHash(fileName string) string {
-	if af, ok := a.assetFiles[a.assetFileNames[fileName]]; ok && af != nil {
+	if af := a.namedAsset(fileName); af != nil {
 		return "sha256-" + af.sha256base64
 	}
 	return ""
 }
 
 func (a *goBlog) allAssetPaths() []string {
+	a.assetMu.RLock()
+	defer a.assetMu.RUnlock()
 	paths := make([]string, 0, len(a.assetFileNames))
 	for _, name := range a.assetFileNames {
 		paths = append(paths, "/"+name)
@@ -128,10 +153,16 @@ func (a *goBlog) allAssetPaths() []string {
 	return paths
 }
 
+func (a *goBlog) compiledAsset(path string) *assetFile {
+	a.assetMu.RLock()
+	defer a.assetMu.RUnlock()
+	return a.assetFiles[strings.TrimPrefix(path, "/")]
+}
+
 func (a *goBlog) checkTemplateAssets(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		af, ok := a.assetFiles[strings.TrimPrefix(r.URL.Path, "/")]
-		if !ok {
+		af := a.compiledAsset(r.URL.Path)
+		if af == nil {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -141,8 +172,8 @@ func (a *goBlog) checkTemplateAssets(next http.Handler) http.Handler {
 
 // Gets only called by registered paths
 func (a *goBlog) serveAsset(w http.ResponseWriter, r *http.Request) {
-	af, ok := a.assetFiles[strings.TrimPrefix(r.URL.Path, "/")]
-	if !ok {
+	af := a.compiledAsset(r.URL.Path)
+	if af == nil {
 		a.serve404(w, r)
 		return
 	}
@@ -151,30 +182,52 @@ func (a *goBlog) serveAsset(w http.ResponseWriter, r *http.Request) {
 
 func (*goBlog) serveAssetFile(w http.ResponseWriter, r *http.Request, af *assetFile) {
 	w.Header().Set(cacheControl, "public,max-age=31536000,immutable")
-	assetContentType := af.contentType
-	if !strings.Contains(assetContentType, "charset=") {
-		assetContentType += contenttype.CharsetUtf8Suffix
+	w.Header().Set(contentType, af.contentType)
+	if af.cdnType != "" {
+		w.Header().Set(cdnCacheableHeader, af.cdnType)
 	}
-	w.Header().Set(contentType, assetContentType)
-	addCDNCacheableHeader(w.Header(), assetContentType)
-	etag := af.sha256hex
-	if etag == "" {
-		sum := sha256.Sum256(af.body)
-		etag = hex.EncodeToString(sum[:])
+	w.Header().Set("ETag", af.etag)
+	encoding := httpcompress.Encoding(w)
+	// A compressed body is a different representation of the same content, so it
+	// uses a weak ETag. ServeContent then sends the same validator on a 304.
+	if encoding != "" && httpcompress.Compressible(af.contentType) {
+		w.Header().Set("ETag", "W/"+af.etag)
 	}
-	w.Header().Set("ETag", `"`+etag+`"`)
+	// Serve the pre-encoded variant for unconditional requests; ServeContent keeps
+	// handling range and conditional requests.
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.Header.Get("Range") == "" &&
+		r.Header.Get("If-None-Match") == "" && r.Header.Get("If-Modified-Since") == "" {
+		var body []byte
+		switch encoding {
+		case "gzip":
+			body = af.gzip
+		case "zstd":
+			body = af.zstd
+		}
+		if body != nil {
+			w.Header().Set("Content-Encoding", encoding)
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			w.WriteHeader(http.StatusOK)
+			if r.Method == http.MethodGet {
+				_, _ = w.Write(body)
+			}
+			return
+		}
+	}
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(af.body))
 }
 
 // isAssetPath reports whether the given request path is a compiled asset file path.
 func (a *goBlog) isAssetPath(p string) bool {
+	a.assetMu.RLock()
+	defer a.assetMu.RUnlock()
 	return a.assetPathSet[p]
 }
 
 func (a *goBlog) initChromaCSS() error {
 	chromaPath := "css/chroma.css"
 	// Check if file already exists
-	if _, ok := a.assetFiles[chromaPath]; ok {
+	if a.namedAsset(chromaPath) != nil {
 		return nil
 	}
 	// Initialize the style

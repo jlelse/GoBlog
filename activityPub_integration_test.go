@@ -40,9 +40,6 @@ func TestIntegrationActivityPubWithGoToSocial(t *testing.T) {
 
 	requireDocker(t)
 
-	// Speed up the AP send queue for testing
-	apSendInterval = time.Second
-
 	// Start GoBlog ActivityPub server and GoToSocial instance
 	gb := startApIntegrationServer(t)
 	gts, mc := startGoToSocialInstance(t, gb.socketPath)
@@ -467,9 +464,6 @@ func TestIntegrationActivityPubMoveFollowers(t *testing.T) {
 
 	requireDocker(t)
 
-	// Speed up the AP send queue for testing
-	apSendInterval = time.Second
-
 	// Start GoBlog ActivityPub server and GoToSocial instance
 	gb := startApIntegrationServer(t)
 	gts, mc := startGoToSocialInstance(t, gb.socketPath)
@@ -572,9 +566,6 @@ func TestIntegrationActivityPubDomainMove(t *testing.T) {
 	t.Parallel()
 
 	requireDocker(t)
-
-	// Speed up the AP send queue for testing
-	apSendInterval = time.Second
 
 	// Start GoBlog with old domain (goblog.example) and follow it
 	gb := startApIntegrationServer(t)
@@ -766,6 +757,8 @@ func startApIntegrationServer(t *testing.T) *apIntegrationServer {
 		httpClient:     newHTTPClient(),
 		ssrfHTTPClient: newHTTPClient(),
 	}
+	// Speed up the AP send queue for testing
+	app.apSendInterval = time.Second
 	// Externally expose GoBlog as goblog.example (proxied to the test port)
 	app.cfg.Server.PublicAddress = "http://goblog.example"
 	app.cfg.Server.Port = port
@@ -776,7 +769,12 @@ func startApIntegrationServer(t *testing.T) *apIntegrationServer {
 	// Enable comments for testing reply flows
 	app.cfg.Blogs[app.cfg.DefaultBlog].Comments = &configComments{Enabled: true}
 
-	handler := app.buildRouter()
+	// Serve the current router, so reloadRouter (e.g. after a domain change) takes
+	// effect for the running server, like it does in production.
+	app.reloadRouter()
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		app.getRouter().ServeHTTP(w, r)
+	})
 	server := &http.Server{
 		Addr:              fmt.Sprintf(":%d", port),
 		Handler:           handler,

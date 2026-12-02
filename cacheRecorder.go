@@ -22,6 +22,7 @@ type cacheItem struct {
 	code       int
 	header     http.Header
 	body       []byte
+	gzip, zstd []byte
 }
 
 func newCacheRecorder() *cacheRecorder {
@@ -101,7 +102,7 @@ func (ci *cacheItem) cost() int64 {
 
 	// Add sizes of variable-length fields
 	size += int64(len(ci.eTag))
-	size += int64(len(ci.body))
+	size += int64(len(ci.body) + len(ci.gzip) + len(ci.zstd))
 
 	// Calculate header size
 	for key, values := range ci.header {

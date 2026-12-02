@@ -86,27 +86,38 @@ func (a *goBlog) renderWithStatusCode(w http.ResponseWriter, r *http.Request, st
 // consumes the previous plugin's output, so no pipe or goroutine is needed per
 // plugin.
 func (a *goBlog) chainUIPlugins(plugins []any, rc *pluginRenderContext, rendered io.Reader, modified io.Writer) {
-	current := rendered
-	buffers := make([]*bytes.Buffer, 0, len(plugins))
-	defer func() {
-		bufferpool.Put(buffers...)
-	}()
-	for i, plugin := range plugins {
-		buf := bufferpool.Get()
-		buffers = append(buffers, buf)
-		func() {
-			defer func() {
-				if r := recover(); r != nil {
-					a.logPluginPanic(pluginUIType, i, r)
-					// Pass the remaining input through so the rest of the page is not lost.
-					_, _ = io.Copy(buf, current)
-				}
-			}()
-			plugin.(plugintypes.UI).Render(rc, current, buf)
-		}()
-		current = bytes.NewReader(buf.Bytes())
+	if len(plugins) == 0 {
+		_, _ = io.Copy(modified, rendered)
+		return
 	}
-	_, _ = io.Copy(modified, current)
+	current := rendered
+	var previous *bytes.Buffer
+	for i, plugin := range plugins {
+		if i == len(plugins)-1 {
+			a.renderUIPlugin(plugin, i, rc, current, modified)
+			break
+		}
+		next := bufferpool.Get()
+		a.renderUIPlugin(plugin, i, rc, current, next)
+		if previous != nil {
+			bufferpool.Put(previous)
+		}
+		current = bytes.NewReader(next.Bytes())
+		previous = next
+	}
+	if previous != nil {
+		bufferpool.Put(previous)
+	}
+}
+
+func (a *goBlog) renderUIPlugin(plugin any, index int, rc *pluginRenderContext, input io.Reader, output io.Writer) {
+	defer func() {
+		if r := recover(); r != nil {
+			a.logPluginPanic(pluginUIType, index, r)
+			_, _ = io.Copy(output, input)
+		}
+	}()
+	plugin.(plugintypes.UI).Render(rc, input, output)
 }
 
 func (a *goBlog) checkRenderData(r *http.Request, data *renderData) {

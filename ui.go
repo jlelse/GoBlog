@@ -37,7 +37,7 @@ func (a *goBlog) renderBase(hb *htmlbuilder.HTMLBuilder, rd *renderData, title, 
 		hb.WriteElementOpen("meta", "name", "description", "content", a.renderTextSafe(desc))
 	}
 	// CSS (inlined to eliminate render-blocking request; covered by CSP style-src hash)
-	if af, ok := a.assetFiles[a.assetFileNames["css/styles.css"]]; ok && af != nil {
+	if af := a.namedAsset("css/styles.css"); af != nil {
 		hb.WriteElementOpen("style")
 		hb.WriteUnescaped(string(af.body))
 		hb.WriteElementClose("style")
@@ -46,7 +46,7 @@ func (a *goBlog) renderBase(hb *htmlbuilder.HTMLBuilder, rd *renderData, title, 
 	}
 	// Admin CSS (only for logged-in users)
 	if rd.LoggedIn() {
-		if af, ok := a.assetFiles[a.assetFileNames["css/admin.css"]]; ok && af != nil {
+		if af := a.namedAsset("css/admin.css"); af != nil {
 			hb.WriteElementOpen("style")
 			hb.WriteUnescaped(string(af.body))
 			hb.WriteElementClose("style")

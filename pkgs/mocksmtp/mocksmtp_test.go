@@ -26,11 +26,12 @@ func Test_mocksmtp(t *testing.T) {
 	require.NoError(t, err)
 
 	// Get received data
-	assert.Contains(t, rd.Froms, "admin@example.com")
-	assert.Contains(t, rd.Rcpts, "user@example.com")
-	assert.Contains(t, rd.Usernames, "user")
-	assert.Contains(t, rd.Passwords, "pass")
-	if assert.Len(t, rd.Froms, 1) {
-		assert.Contains(t, string(rd.Datas[0]), "This is a test mail")
+	values := rd.Snapshot()
+	assert.Contains(t, values.Froms, "admin@example.com")
+	assert.Contains(t, values.Rcpts, "user@example.com")
+	assert.Contains(t, values.Usernames, "user")
+	assert.Contains(t, values.Passwords, "pass")
+	if assert.Len(t, values.Datas, 1) {
+		assert.Contains(t, string(values.Datas[0]), "This is a test mail")
 	}
 }

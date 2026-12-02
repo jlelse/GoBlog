@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -52,22 +53,22 @@ var (
 	}
 )
 
-// CompressMiddleware returns HTTP middleware that compresses responses.
+// CompressMiddleware returns HTTP middleware that compresses responses. Handlers
+// that already hold an encoded body can avoid recompression by writing it with
+// the encoding returned by Encoding.
 func CompressMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		acceptEncoding := r.Header.Get("Accept-Encoding")
-		supportsGzip := strings.Contains(acceptEncoding, "gzip")
-		supportsZstd := strings.Contains(acceptEncoding, "zstd")
-
-		if !supportsGzip && !supportsZstd {
+		w.Header().Add("Vary", "Accept-Encoding")
+		encoding := preferredEncoding(r.Header.Values("Accept-Encoding"))
+		if encoding == "" || r.Header.Get("Range") != "" {
 			next.ServeHTTP(w, r)
 			return
 		}
 
 		cw := compressWriterPool.Get().(*compressWriter)
 		cw.ResponseWriter = w
-		cw.supportsGzip = supportsGzip
-		cw.supportsZstd = supportsZstd
+		cw.encoding = encoding
+		cw.head = r.Method == http.MethodHead
 		defer func() {
 			_ = cw.Close()
 			*cw = compressWriter{}
@@ -77,23 +78,97 @@ func CompressMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+func preferredEncoding(values []string) string {
+	gzipQ, zstdQ := -1.0, -1.0
+	var identityQ, wildcardQ float64
+	for _, value := range values {
+		for token := range strings.SplitSeq(value, ",") {
+			name, params, hasParams := strings.Cut(strings.TrimSpace(token), ";")
+			q := 1.0
+			if hasParams {
+				k, v, ok := strings.Cut(strings.TrimSpace(params), "=")
+				var err error
+				q, err = strconv.ParseFloat(v, 64)
+				if !ok || !strings.EqualFold(k, "q") || err != nil || !(q >= 0 && q <= 1) {
+					continue
+				}
+			}
+			switch strings.ToLower(strings.TrimSpace(name)) {
+			case "gzip":
+				gzipQ = q
+			case "zstd":
+				zstdQ = q
+			case "identity":
+				identityQ = q
+			case "*":
+				wildcardQ = q
+			}
+		}
+	}
+	if zstdQ < 0 {
+		zstdQ = wildcardQ
+	}
+	if gzipQ < 0 {
+		gzipQ = wildcardQ
+	}
+	if zstdQ > 0 && zstdQ >= gzipQ && zstdQ >= identityQ {
+		return "zstd"
+	}
+	if gzipQ > 0 && gzipQ >= identityQ {
+		return "gzip"
+	}
+	return ""
+}
+
 type compressWriter struct {
 	http.ResponseWriter
-	supportsGzip, supportsZstd    bool
-	writer                        io.Writer
-	contentType                   string
-	headerWritten, compressionSet bool
-	statusCode                    int
+	encoding            string
+	writer              io.Writer
+	headerWritten, head bool
+}
+
+// NegotiatedEncoding implements the interface used by Encoding.
+func (cw *compressWriter) NegotiatedEncoding() string {
+	return cw.encoding
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (cw *compressWriter) Unwrap() http.ResponseWriter {
+	return cw.ResponseWriter
+}
+
+func canCompress(header http.Header, status int) bool {
+	switch status {
+	case http.StatusNoContent, http.StatusResetContent, http.StatusNotModified, http.StatusPartialContent:
+		return false
+	}
+	if header.Get("Content-Encoding") != "" || header.Get("Content-Range") != "" {
+		return false
+	}
+	return Compressible(header.Get("Content-Type"))
 }
 
 func (cw *compressWriter) WriteHeader(statusCode int) {
 	if cw.headerWritten {
 		return
 	}
-	cw.statusCode = statusCode
-
-	cw.contentType = cw.Header().Get("Content-Type")
-	cw.setupCompression()
+	if statusCode >= 100 && statusCode < 200 {
+		cw.ResponseWriter.WriteHeader(statusCode)
+		return
+	}
+	header := cw.Header()
+	if !canCompress(header, statusCode) {
+		cw.writer = cw.ResponseWriter
+	} else {
+		header.Set("Content-Encoding", cw.encoding)
+		header.Del("Content-Length")
+		if tag := header.Get("ETag"); strings.HasPrefix(tag, `"`) {
+			header.Set("ETag", "W/"+tag)
+		}
+		if cw.head {
+			cw.writer = io.Discard
+		}
+	}
 
 	cw.ResponseWriter.WriteHeader(statusCode)
 	cw.headerWritten = true
@@ -103,44 +178,28 @@ func (cw *compressWriter) Write(p []byte) (int, error) {
 	if !cw.headerWritten {
 		cw.WriteHeader(http.StatusOK)
 	}
+	if cw.writer == nil {
+		cw.startStream()
+	}
 	return cw.writer.Write(p)
 }
 
-func (cw *compressWriter) setupCompression() {
-	if cw.compressionSet {
-		return
-	}
-	cw.compressionSet = true
-
-	shouldCompress := false
-	for _, t := range compressibleTypes {
-		if strings.HasPrefix(cw.contentType, t) {
-			shouldCompress = true
-			break
-		}
-	}
-
-	if shouldCompress {
-		header := cw.Header()
-		if cw.supportsZstd {
-			zw := zstdWriterPool.Get().(*zstd.Encoder)
-			zw.Reset(cw.ResponseWriter)
-			cw.writer = zw
-			header.Set("Content-Encoding", "zstd")
-		} else if cw.supportsGzip {
-			gw := gzipWriterPool.Get().(*gzip.Writer)
-			gw.Reset(cw.ResponseWriter)
-			cw.writer = gw
-			header.Set("Content-Encoding", "gzip")
-		}
-		header.Add("Vary", "Accept-Encoding")
-		header.Del("Content-Length")
+func (cw *compressWriter) startStream() {
+	if cw.encoding == "zstd" {
+		zw := zstdWriterPool.Get().(*zstd.Encoder)
+		zw.Reset(cw.ResponseWriter)
+		cw.writer = zw
 	} else {
-		cw.writer = cw.ResponseWriter
+		gw := gzipWriterPool.Get().(*gzip.Writer)
+		gw.Reset(cw.ResponseWriter)
+		cw.writer = gw
 	}
 }
 
 func (cw *compressWriter) Close() (err error) {
+	if cw.headerWritten && cw.writer == nil {
+		cw.startStream()
+	}
 	if cw.writer != nil {
 		if zw, ok := cw.writer.(*zstd.Encoder); ok {
 			err = zw.Close()
@@ -159,18 +218,14 @@ func (cw *compressWriter) Close() (err error) {
 // Flush implements the http.Flusher interface.
 func (cw *compressWriter) Flush() {
 	if !cw.headerWritten {
-		statusCode := cw.statusCode
-		if statusCode == 0 {
-			statusCode = http.StatusOK
-		}
-		cw.WriteHeader(statusCode)
+		cw.WriteHeader(http.StatusOK)
 	}
 	if f, ok := cw.ResponseWriter.(http.Flusher); ok {
-		if cw.writer != nil {
-			if gw, ok := cw.writer.(*gzip.Writer); ok {
-				gw.Flush()
-			}
-			// Note: zstd.Encoder doesn't have a Flush method
+		if cw.writer == nil {
+			cw.startStream()
+		}
+		if flusher, ok := cw.writer.(interface{ Flush() error }); ok {
+			_ = flusher.Flush()
 		}
 		f.Flush()
 	}

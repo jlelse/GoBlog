@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,7 +20,6 @@ func TestTemplateAssetETag(t *testing.T) {
 	require.NotEmpty(t, path)
 	af, ok := app.assetFiles[strings.TrimPrefix(path, "/")]
 	require.True(t, ok)
-	require.NotEmpty(t, af.sha256hex)
 
 	request := func(headers map[string]string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -30,9 +31,11 @@ func TestTemplateAssetETag(t *testing.T) {
 		return res
 	}
 
+	sum := sha256.Sum256(af.body)
+
 	res := request(nil)
 	require.Equal(t, http.StatusOK, res.Code)
-	assert.Equal(t, `"`+af.sha256hex+`"`, res.Header().Get("ETag"))
+	assert.Equal(t, `"`+hex.EncodeToString(sum[:])+`"`, res.Header().Get("ETag"))
 	assert.Equal(t, "public,max-age=31536000,immutable", res.Header().Get(cacheControl))
 	assert.Equal(t, af.body, res.Body.Bytes())
 
