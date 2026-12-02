@@ -26,6 +26,8 @@ server:
   # Logging
   logging: true # Log website access (time, path, status code, response size, referrer, user agent, but NO IP address)
   logFile: data/access.log # File path for the access log (rotated, date will get appended)
+  logMaxSize: 50 # Maximum size of a single access log file in MB before it gets rotated
+  logMaxFiles: 30 # Maximum number of rotated access log files to keep (oldest get deleted)
   # Addresses
   port: 8080
   publicAddress: https://example.com # Public address to use for the blog

@@ -45,6 +45,8 @@ type config struct {
 type configServer struct {
 	Logging            bool     `mapstructure:"logging"`
 	LogFile            string   `mapstructure:"logFile"`
+	LogMaxSize         int      `mapstructure:"logMaxSize"`  // In MB, 0 disables size-based rotation
+	LogMaxFiles        int      `mapstructure:"logMaxFiles"` // 0 disables the file count limit
 	Port               int      `mapstructure:"port"`
 	PublicAddress      string   `mapstructure:"publicAddress"`
 	ShortPublicAddress string   `mapstructure:"shortPublicAddress"`
@@ -678,6 +680,8 @@ func createDefaultConfig() *config {
 		Server: &configServer{
 			PublicAddress: "http://localhost:8080",
 			LogFile:       "data/access.log",
+			LogMaxSize:    50,
+			LogMaxFiles:   30,
 		},
 		Db: &configDb{
 			File:           "data/db.sqlite",

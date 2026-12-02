@@ -264,6 +264,8 @@ docker-compose logs -f goblog
 server:
   logging: true
   logFile: data/access.log
+  logMaxSize: 50 # Max size of a single log file in MB
+  logMaxFiles: 30 # Max number of rotated log files to keep
 ```
 
 **Debug mode:**
@@ -304,9 +306,11 @@ Enable HTTP access logging:
 server:
   logging: true
   logFile: data/access.log
+  logMaxSize: 50 # Max size of a single log file in MB
+  logMaxFiles: 30 # Max number of rotated log files to keep
 ```
 
-Access logs are rotated daily and include timestamp, method, path, status code, and response time, but do not log client IP addresses for privacy reasons.
+Access logs are rotated daily and when they reach `logMaxSize` (default 50 MB), and include timestamp, method, path, status code, and response time, but do not log client IP addresses for privacy reasons. Only the newest `logMaxFiles` (default 30) log files are kept, so the access log can use at most about `logMaxSize * logMaxFiles` (default 1.5 GB) of disk space.
 
 ### Debug Logging
 
