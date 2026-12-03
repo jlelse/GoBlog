@@ -21,7 +21,7 @@ For every available option with detailed explanations, see [`example-config.yml`
 |---------|-------------|
 | `server` | HTTP server, HTTPS, domains, logging, Tor |
 | `database` | SQLite file path, dump, debug |
-| `cache` | Enable/disable caching and TTL (enabled by default, 6-hour TTL) |
+| `cache` | Enable/disable HTTP response caching and set its TTL (enabled by default, 6-hour TTL) |
 | `user` | Credentials, profile, 2FA, app passwords, identity |
 | `oidc` | OpenID Connect (e.g. Pocket ID) login |
 | `blogs` | Multiple blog configuration |

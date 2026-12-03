@@ -59,5 +59,8 @@ func (db *database) createShortPath(p string) error {
                  LIMIT 1),
                 ?
             )`, p)
+	if err == nil {
+		db.routeGeneration.Add(1)
+	}
 	return err
 }

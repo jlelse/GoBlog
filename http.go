@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -341,40 +339,7 @@ func (a *goBlog) servePostsAliasesRedirects() http.HandlerFunc {
 	gone := alicePrivate.Append(a.CacheMiddleware).ThenFunc(a.serve410)
 	fallback := alice.New(publicCache, a.checkTemplateAssets, a.CacheMiddleware, a.checkRegexRedirects).ThenFunc(a.serve404)
 
-	type route struct {
-		kind, value, visibility, blog string
-		status                        int
-	}
-	// Limit just the routing query; rendering can issue further reads.
-	slots := make(chan struct{}, readPoolLimit())
-	lookup := func(ctx context.Context, path string) (result route, err error) {
-		select {
-		case slots <- struct{}{}:
-			defer func() { <-slots }()
-		case <-ctx.Done():
-			return result, ctx.Err()
-		}
-		row, err := a.db.QueryRowContext(ctx, `
-		-- normal posts
-		select 'post', status, visibility, 200, blog from posts where path = @path
-		union all
-		-- short paths
-		select 'alias', path, '', 301, '' from shortpath where printf('/s/%x', id) = @path
-		union all
-		-- post aliases
-		select 'alias', path, '', 302, '' from post_parameters where parameter = 'aliases' and value = @path
-		union all
-		-- deleted posts
-		select 'deleted', '', '', 410, '' from deleted where path = @path
-		-- just select the first result
-		limit 1
-		`, sql.Named("path", path))
-		if err != nil {
-			return result, err
-		}
-		err = row.Scan(&result.kind, &result.value, &result.visibility, &result.status, &result.blog)
-		return result, err
-	}
+	lookup := newRouteLookup(a.db)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			a.serveNotAllowed(w, r)
@@ -383,54 +348,49 @@ func (a *goBlog) servePostsAliasesRedirects() http.HandlerFunc {
 		path := r.URL.Path
 		match, err := lookup(r.Context(), path)
 		if err != nil {
-			if !errors.Is(err, sql.ErrNoRows) {
-				// Error
-				a.error("Failed to scan posts/aliases/redirects", "err", err)
-				a.serveError(w, r, "", http.StatusInternalServerError)
-				return
-			}
-			// No result, continue...
-		} else {
-			// Found post or alias
-			switch match.kind {
-			case "post":
-				// Check status
-				switch postStatus(match.value) {
-				case statusPublished:
-					// Check visibility
-					visibility := postVisibility(match.visibility)
-					switch visibility {
-					case visibilityPublic, visibilityUnlisted:
-						if visibility == visibilityPublic && path != a.getRelativePath(match.blog, "") {
-							r = r.WithContext(context.WithValue(r.Context(), publicCacheKey, true))
-						}
-						publicPost.ServeHTTP(w, r)
-					default: // private, etc.
-						protectedPost.ServeHTTP(w, r)
+			a.error("Failed to scan posts/aliases/redirects", "err", err)
+			a.serveError(w, r, "", http.StatusInternalServerError)
+			return
+		}
+		// Found post or alias
+		switch match.kind {
+		case "post":
+			// Check status
+			switch postStatus(match.value) {
+			case statusPublished:
+				// Check visibility
+				visibility := postVisibility(match.visibility)
+				switch visibility {
+				case visibilityPublic, visibilityUnlisted:
+					if visibility == visibilityPublic && path != a.getRelativePath(match.blog, "") {
+						r = r.WithContext(context.WithValue(r.Context(), publicCacheKey, true))
 					}
-					return
-				case statusPublishedDeleted:
-					if a.isLoggedIn(r) {
-						a.servePost(w, r)
-						return
-					}
-					gone.ServeHTTP(w, r)
-					return
-				default: // draft, scheduled, etc.
+					publicPost.ServeHTTP(w, r)
+				default: // private, etc.
 					protectedPost.ServeHTTP(w, r)
+				}
+				return
+			case statusPublishedDeleted:
+				if a.isLoggedIn(r) {
+					a.servePost(w, r)
 					return
 				}
-			case "alias":
-				// Is alias, redirect
-				alicePrivate.Append(cacheLoggedIn, a.CacheMiddleware).ThenFunc(func(w http.ResponseWriter, r *http.Request) {
-					http.Redirect(w, r, match.value, match.status)
-				}).ServeHTTP(w, r)
-				return
-			case "deleted":
-				// Is deleted, serve 410
 				gone.ServeHTTP(w, r)
 				return
+			default: // draft, scheduled, etc.
+				protectedPost.ServeHTTP(w, r)
+				return
 			}
+		case "alias":
+			// Is alias, redirect
+			alicePrivate.Append(cacheLoggedIn, a.CacheMiddleware).ThenFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, match.value, match.status)
+			}).ServeHTTP(w, r)
+			return
+		case "deleted":
+			// Is deleted, serve 410
+			gone.ServeHTTP(w, r)
+			return
 		}
 		// No post, check template assets (dynamically registered), regex redirects or serve 404 error
 		fallback.ServeHTTP(w, r)

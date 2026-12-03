@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"uuid"
 
@@ -22,6 +23,7 @@ import (
 type database struct {
 	a                       *goBlog
 	writeDb, readDb, dumpDb *sql.DB
+	routeGeneration         atomic.Uint64
 	// Other things
 	pc    singleflightx.Group[string, []byte] // persistant cache
 	pcm   sync.RWMutex                        // post creation

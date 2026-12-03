@@ -274,6 +274,7 @@ func (db *database) savePost(p *post, o *postCreationOptions) error {
 		}
 		return err
 	}
+	db.routeGeneration.Add(1)
 	// Update FTS index
 	db.rebuildFTSIndex()
 	return nil
@@ -348,6 +349,7 @@ func (a *goBlog) deletePost(path string) error {
 		); err != nil {
 			return err
 		}
+		a.db.routeGeneration.Add(1)
 		// Rebuild FTS index
 		a.db.rebuildFTSIndex()
 		// Purge cache
@@ -369,6 +371,7 @@ func (a *goBlog) deletePost(path string) error {
 		); err != nil {
 			return err
 		}
+		a.db.routeGeneration.Add(1)
 		// Rebuild FTS index
 		a.db.rebuildFTSIndex()
 		// Purge cache
@@ -402,6 +405,7 @@ func (a *goBlog) undeletePost(path string) error {
 	); err != nil {
 		return err
 	}
+	a.db.routeGeneration.Add(1)
 	// Rebuild FTS index
 	a.db.rebuildFTSIndex()
 	// Purge cache
@@ -436,6 +440,9 @@ func (db *database) replacePostParams(path string, params map[string][]string) e
 	}
 	if err := db.execTransaction(context.Background(), sqlBuilder.String(), sqlArgs...); err != nil {
 		return err
+	}
+	if _, changed := params["aliases"]; changed {
+		db.routeGeneration.Add(1)
 	}
 	// Update FTS index
 	db.rebuildFTSIndex()
