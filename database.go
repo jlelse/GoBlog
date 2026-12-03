@@ -93,6 +93,16 @@ func (a *goBlog) openDatabase(file string, logging, dump bool) (*database, error
 					return err
 				}
 			}
+			// These read mutable config, so they must not be marked deterministic.
+			configFuncs := map[string]any{
+				"reaction_allowed":  a.reactionAllowed,
+				"reactions_enabled": a.reactionsEnabled,
+			}
+			for n, f := range configFuncs {
+				if err := c.RegisterFunc(n, f, false); err != nil {
+					return err
+				}
+			}
 			return nil
 		},
 	})
@@ -104,6 +114,7 @@ func (a *goBlog) openDatabase(file string, logging, dump bool) (*database, error
 	writeParams.Add("_busy_timeout", "1000")
 	writeParams.Add("_synchronous", "NORMAL")
 	writeParams.Add("_foreign_keys", "true")
+	writeParams.Add("_stmt_cache_size", "32") // Reuse prepared statements on the single write connection
 	writeDb, err := sql.Open(dbDriverName, file+writeParams.Encode())
 	if err != nil {
 		return nil, err
@@ -194,13 +205,22 @@ func (db *database) Exec(query string, args ...any) (sql.Result, error) {
 	return db.ExecContext(context.Background(), query, args...)
 }
 
+type sqlConnection interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 func (db *database) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	if db == nil || db.writeDb == nil {
 		return nil, errors.New("database not initialized")
 	}
+	return db.execOn(ctx, db.writeDb, query, args...)
+}
+
+func (db *database) execOn(ctx context.Context, conn sqlConnection, query string, args ...any) (sql.Result, error) {
 	ctx = db.dbBefore(ctx, query, args...)
 	defer db.dbAfter(ctx, query, args...)
-	return db.writeDb.ExecContext(ctx, query, args...)
+	return conn.ExecContext(ctx, query, args...)
 }
 
 func (db *database) execTransaction(ctx context.Context, query string, args ...any) error {
@@ -241,9 +261,13 @@ func (db *database) QueryRowContext(ctx context.Context, query string, args ...a
 	if db == nil || db.readDb == nil {
 		return nil, errors.New("database not initialized")
 	}
+	return db.queryRowOn(ctx, db.readDb, query, args...), nil
+}
+
+func (db *database) queryRowOn(ctx context.Context, conn sqlConnection, query string, args ...any) *sql.Row {
 	ctx = db.dbBefore(ctx, query, args...)
 	defer db.dbAfter(ctx, query, args...)
-	return db.readDb.QueryRowContext(ctx, query, args...), nil
+	return conn.QueryRowContext(ctx, query, args...)
 }
 
 func (db *database) dump(file string) error {

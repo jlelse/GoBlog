@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/samber/lo"
 	"github.com/spf13/viper"
@@ -117,8 +118,8 @@ type configBlog struct {
 	addReplyContext       bool
 	addLikeTitle          bool
 	addLikeContext        bool
-	reactionsEnabled      bool
-	allowedReactions      []string
+	reactionsEnabled      atomic.Bool
+	allowedReactions      atomic.Pointer[reactionOptions]
 	// Original config values (for deprecation detection)
 	configTitle       string
 	configDescription string
@@ -626,27 +627,25 @@ func (a *goBlog) initConfig(logging bool) error {
 			return err
 		}
 		// Blog reactions
-		if err = a.migrateBooleanSetting(settingNameWithBlog(blog, reactionsEnabledSetting), &bc.reactionsEnabled); err != nil {
+		enabledSetting := settingNameWithBlog(blog, reactionsEnabledSetting)
+		enabled, err := a.getSettingValue(enabledSetting)
+		if err != nil {
 			return err
 		}
-		// Special migration: if blog-specific setting not in DB but global config enabled is set
-		if val, _ := a.getSettingValue(settingNameWithBlog(blog, reactionsEnabledSetting)); val == "" && a.cfg.Reactions != nil && a.cfg.Reactions.Enabled {
-			bc.reactionsEnabled = true
-			if err = a.saveBooleanSettingValue(settingNameWithBlog(blog, reactionsEnabledSetting), true); err != nil {
+		// Special migration: if the blog-specific setting is not in the DB, persist
+		// the value already set on the blog (programmatic config) or the global config.
+		if enabled == "" && (bc.reactionsEnabled.Load() || (a.cfg.Reactions != nil && a.cfg.Reactions.Enabled)) {
+			enabled = "1"
+			if err = a.saveBooleanSettingValue(enabledSetting, true); err != nil {
 				return err
 			}
 		}
+		bc.reactionsEnabled.Store(enabled == "1")
 		reactionsVal, err := a.getSettingValue(settingNameWithBlog(blog, reactionsSetting))
 		if err != nil {
 			return err
 		}
-		if reactionsVal != "" {
-			bc.allowedReactions = lo.Filter(lo.Map(strings.Split(reactionsVal, ","), func(s string, _ int) string {
-				return strings.TrimSpace(s)
-			}), func(s string, _ int) bool {
-				return s != ""
-			})
-		}
+		bc.allowedReactions.Store(parseReactionOptions(reactionsVal))
 		// Load other settings from database
 		configs := []*bool{
 			&bc.hideOldContentWarning, &bc.hideShareButton, &bc.hideTranslateButton, &bc.hideSpeakButton,

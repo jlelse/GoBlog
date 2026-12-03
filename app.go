@@ -107,9 +107,10 @@ type goBlog struct {
 	profileImageHashMu     sync.Mutex
 	profileImageSecret     string
 	// Reactions
-	reactionsInit  sync.Once
-	reactionsCache *c.Cache[string, string]
-	reactionsSfg   singleflightx.Group[string, string]
+	reactionsInit       sync.Once
+	reactionsCache      *pathLookup[reactionCounts]
+	reactionsGeneration atomic.Uint64
+	reactionsSettingsMu sync.Mutex
 	// Regex Redirects
 	regexRedirects []*regexRedirect
 	// Sessions

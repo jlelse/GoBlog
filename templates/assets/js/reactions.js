@@ -1,58 +1,44 @@
 (async () => {
     const reactions = document.querySelector('#reactions');
-    const path = reactions.dataset.path;
-    const allowed = reactions.dataset.allowed.split(',');
+    const { path, allowed } = reactions.dataset;
+    const buttons = new Map();
+    const endpoint = '/-/reactions';
 
-    // Function to update reaction counts
-    const updateButtonCounts = (counts) => {
-        for (const reaction in counts) {
-            const button = document.querySelector(`#reactions button[data-reaction="${reaction}"]`);
+    const updateCounts = async (url, options) => {
+        const response = await fetch(url, options);
+        if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+        const counts = await response.json();
+        for (const [reaction, count] of Object.entries(counts)) {
+            const button = buttons.get(reaction);
             if (button) {
-                button.textContent = `${reaction} ${counts[reaction]}`;
+                const text = `${reaction} ${count}`;
+                if (button.textContent !== text) button.textContent = text;
             }
         }
     };
 
-    // Function to handle reaction click
-    const handleReactionClick = async (allowedReaction) => {
-        const button = document.querySelector(`#reactions button[data-reaction="${allowedReaction}"]`);
-        button.disabled = true;
-        try {
-            const data = new FormData();
-            data.append('path', path);
-            data.append('reaction', allowedReaction);
-            const response = await fetch('/-/reactions', { method: 'POST', body: data });
-            if (!response.ok) {
-                throw new Error(`HTTP error! status: ${response.status}`);
-            }
-            const updatedCounts = await response.json();
-            updateButtonCounts(updatedCounts);
-        } catch (error) {
-            console.error('Error handling reaction click:', error);
-        } finally {
-            button.disabled = false;
-        }
-    };
-
-    // Create buttons for each allowed reaction
-    allowed.forEach((allowedReaction) => {
+    for (const reaction of allowed.split(',')) {
+        if (buttons.has(reaction)) continue;
         const button = document.createElement('button');
-        button.dataset.reaction = allowedReaction;
-        button.addEventListener('click', () => {
-            handleReactionClick(allowedReaction);
+        button.type = 'button';
+        button.textContent = reaction;
+        button.dataset.reaction = reaction;
+        buttons.set(reaction, button);
+        button.addEventListener('click', async () => {
+            button.disabled = true;
+            try {
+                await updateCounts(endpoint, { method: 'POST', body: new URLSearchParams({ path, reaction }) });
+            } catch (error) {
+                console.error('Error handling reaction click:', error);
+            } finally {
+                button.disabled = false;
+            }
         });
-        button.textContent = allowedReaction;
         reactions.appendChild(button);
-    });
+    }
 
-    // Initial update of counts
     try {
-        const response = await fetch(`/-/reactions?path=${encodeURI(path)}`);
-        if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
-        }
-        const initialCounts = await response.json();
-        updateButtonCounts(initialCounts);
+        await updateCounts(`${endpoint}?${new URLSearchParams({ path })}`);
     } catch (error) {
         console.error('Error during initial update:', error);
     }

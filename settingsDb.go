@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/samber/lo"
 )
@@ -72,9 +71,6 @@ func (a *goBlog) saveSettingValue(name, value string) error {
 		sql.Named("value", value),
 		sql.Named("value2", value),
 	)
-	if err == nil && (name == reactionsSetting || strings.HasSuffix(name, "---"+reactionsSetting)) {
-		a.purgeReactionsCache()
-	}
 	return err
 }
 

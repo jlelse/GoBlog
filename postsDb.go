@@ -204,7 +204,6 @@ func (a *goBlog) createOrReplacePost(p *post, o *postCreationOptions) error {
 	}
 	// Purge cache
 	a.purgeCache()
-	a.deleteReactionsCache(p.Path)
 	return nil
 }
 
@@ -275,6 +274,10 @@ func (db *database) savePost(p *post, o *postCreationOptions) error {
 		return err
 	}
 	db.routeGeneration.Add(1)
+	db.a.deleteReactionsCache(p.Path)
+	if o.oldPath != "" && o.oldPath != p.Path {
+		db.a.deleteReactionsCache(o.oldPath)
+	}
 	// Update FTS index
 	db.rebuildFTSIndex()
 	return nil
@@ -440,6 +443,9 @@ func (db *database) replacePostParams(path string, params map[string][]string) e
 	}
 	if err := db.execTransaction(context.Background(), sqlBuilder.String(), sqlArgs...); err != nil {
 		return err
+	}
+	if _, changed := params[reactionsPostParam]; changed {
+		db.a.deleteReactionsCache(path)
 	}
 	if _, changed := params["aliases"]; changed {
 		db.routeGeneration.Add(1)

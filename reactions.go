@@ -1,73 +1,106 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/samber/lo"
-	c "go.goblog.app/app/pkgs/cache"
 	"go.goblog.app/app/pkgs/contenttype"
 )
 
-const reactionsCacheTTL = 6 * time.Hour
+const reactionsPostParam = "reactions"
 
-func (a *goBlog) getAllowedReactions(blog string) []string {
-	bc, ok := a.cfg.Blogs[blog]
-	if !ok {
-		return []string{"❤️", "👍", "🎉", "😂", "😱"}
-	}
-	if len(bc.allowedReactions) == 0 {
-		return []string{"❤️", "👍", "🎉", "😂", "😱"}
-	}
-	return bc.allowedReactions
+var errReactionNotAllowed = errors.New("reaction not allowed")
+
+type reactionOptions struct {
+	allowed map[string]bool
+	csv     string
 }
 
-func (a *goBlog) getAllowedReactionsStr(blog string) string {
-	return strings.Join(a.getAllowedReactions(blog), "")
+// defaultReactionOptions is shared by every blog without a custom list and
+// must not be mutated.
+var defaultReactionOptions = parseReactionOptions("❤️,👍,🎉,😂,😱")
+
+func parseReactionOptions(setting string) *reactionOptions {
+	var values []string
+	for value := range strings.SplitSeq(setting, ",") {
+		if value = strings.TrimSpace(value); value != "" {
+			values = append(values, value)
+		}
+	}
+	if len(values) == 0 {
+		return nil
+	}
+	allowed := make(map[string]bool, len(values))
+	for _, value := range values {
+		allowed[value] = true
+	}
+	return &reactionOptions{allowed: allowed, csv: strings.Join(values, ",")}
+}
+
+func (a *goBlog) reactionOptions(blog string) *reactionOptions {
+	if bc := a.cfg.Blogs[blog]; bc != nil {
+		if options := bc.allowedReactions.Load(); options != nil {
+			return options
+		}
+	}
+	return defaultReactionOptions
 }
 
 func (a *goBlog) reactionsEnabled(blog string) bool {
 	bc, ok := a.cfg.Blogs[blog]
-	return ok && bc.reactionsEnabled
+	return ok && bc.reactionsEnabled.Load()
 }
 
 func (a *goBlog) anyReactionsEnabled() bool {
 	for _, bc := range a.cfg.Blogs {
-		if bc.reactionsEnabled {
+		if bc.reactionsEnabled.Load() {
 			return true
 		}
 	}
 	return false
 }
 
-const reactionsPostParam = "reactions"
-
 func (a *goBlog) reactionsEnabledForPost(p *post) bool {
 	return p != nil && a.reactionsEnabled(p.Blog) && p.firstParameter(reactionsPostParam) != "false"
 }
 
-func (a *goBlog) initReactions() {
+func (a *goBlog) reactionAllowed(blog, reaction string) bool {
+	return a.reactionOptions(blog).allowed[reaction]
+}
+
+type reactionCounts string
+
+func (r reactionCounts) cacheSize() int { return len(r) }
+
+func (a *goBlog) reactionLookup() *pathLookup[reactionCounts] {
 	a.reactionsInit.Do(func() {
-		// Just initialize the cache, enablement check should be done when using it
-		a.reactionsCache = c.New[string, string](time.Minute, 100)
+		a.reactionsCache = newPathLookup(512, 6*time.Hour, &a.reactionsGeneration, a.queryReactionCounts)
 	})
+	return a.reactionsCache
 }
 
-func (a *goBlog) purgeReactionsCache() {
-	a.initReactions()
-	if a.reactionsCache != nil {
-		a.reactionsCache.Clear()
-	}
-}
+func (a *goBlog) purgeReactionsCache() { a.reactionsGeneration.Add(1) }
 
-func (a *goBlog) deleteReactionsCache(path string) {
-	a.initReactions()
-	if a.reactionsCache != nil {
-		a.reactionsCache.Delete(path)
+func (a *goBlog) deleteReactionsCache(path string) { a.reactionLookup().invalidate(path) }
+
+func (a *goBlog) saveAllowedReactions(blog, setting string) error {
+	bc := a.cfg.Blogs[blog]
+	if bc == nil {
+		return errors.New("blog not found")
 	}
+	a.reactionsSettingsMu.Lock()
+	defer a.reactionsSettingsMu.Unlock()
+	if err := a.saveSettingValue(settingNameWithBlog(blog, reactionsSetting), setting); err != nil {
+		return err
+	}
+	bc.allowedReactions.Store(parseReactionOptions(setting))
+	a.purgeReactionsCache()
+	return nil
 }
 
 func (a *goBlog) postReaction(w http.ResponseWriter, r *http.Request) {
@@ -77,80 +110,80 @@ func (a *goBlog) postReaction(w http.ResponseWriter, r *http.Request) {
 		a.serveError(w, r, "", http.StatusBadRequest)
 		return
 	}
-	// Get post to check blog
-	p, err := a.getPost(path)
-	if err != nil {
-		a.serveError(w, r, "", http.StatusBadRequest)
-		return
-	}
-	// Save reaction
-	err = a.saveReaction(reaction, p)
-	if err != nil {
-		a.serveError(w, r, "", http.StatusBadRequest)
-		return
-	}
-	// Return new values
-	a.getReactions(w, r)
+	counts, err := a.addReaction(r.Context(), path, reaction)
+	a.writeReactions(w, r, counts, err)
 }
 
-func (a *goBlog) saveReaction(reaction string, p *post) error {
-	// Check if reaction is allowed
-	if !lo.Contains(a.getAllowedReactions(p.Blog), reaction) {
-		return errors.New("reaction not allowed")
+func (a *goBlog) addReaction(ctx context.Context, path, reaction string) (reactionCounts, error) {
+	if a.db == nil || a.db.writeDb == nil {
+		return "", errors.New("database not initialized")
 	}
-	// Init
-	a.initReactions()
-	// Delete from cache
-	defer a.reactionsSfg.Forget(p.Path)
-	defer a.reactionsCache.Delete(p.Path)
-	// Insert reaction
-	_, err := a.db.Exec("insert into reactions (path, reaction, count) values (?, ?, 1) on conflict (path, reaction) do update set count=count+1", p.Path, reaction)
-	return err
+	return a.reactionLookup().load(ctx, path, func() (reactionCounts, bool, error) {
+		// Keep the writer until the counts are read so the response includes this
+		// increment and doesn't have to acquire a second connection.
+		conn, err := a.db.writeDb.Conn(ctx)
+		if err != nil {
+			return "", false, err
+		}
+		defer conn.Close()
+		result, err := a.db.execOn(ctx, conn, `insert into reactions (path, reaction, count)
+			select path, ?1, 1 from posts
+			where path = ?2 and reactions_enabled(blog) and reaction_allowed(blog, ?1)
+			and not exists (select 1 from post_parameters where path = ?2 and parameter = 'reactions' and value = 'false')
+			on conflict (path, reaction) do update set count=count+1`, reaction, path)
+		if err != nil {
+			return "", false, err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return "", true, err
+		}
+		if n == 0 {
+			return "", false, errReactionNotAllowed
+		}
+		counts, err := a.db.readReactionCounts(ctx, conn, path)
+		return counts, true, err
+	})
 }
 
 func (a *goBlog) getReactions(w http.ResponseWriter, r *http.Request) {
 	path := r.FormValue("path") //nolint:gosec
-	p, err := a.getPost(path)
-	if err != nil {
+	if path == "" {
 		a.serveError(w, r, "", http.StatusBadRequest)
 		return
 	}
-	reactions, err := a.getReactionsFromDatabase(p)
+	counts, err := a.reactionLookup().lookup(r.Context(), path)
+	a.writeReactions(w, r, counts, err)
+}
+
+func (a *goBlog) writeReactions(w http.ResponseWriter, r *http.Request, counts reactionCounts, err error) {
 	if err != nil {
-		a.serveError(w, r, "", http.StatusInternalServerError)
+		status := http.StatusInternalServerError
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, errReactionNotAllowed) {
+			status = http.StatusBadRequest
+		}
+		a.serveError(w, r, "", status)
 		return
 	}
 	w.Header().Set(cacheControl, "no-store")
 	w.Header().Set(contentType, contenttype.JSONUTF8)
-	_, _ = io.WriteString(w, reactions) //nolint:gosec
+	_, _ = io.WriteString(w, string(counts)) //nolint:gosec
 }
 
-const reactionsQuery = "select json_group_object(reaction, count) as json_result from (" +
-	"select reaction, count from reactions where path = ? and instr(?, reaction) > 0 " +
-	"and path not in (select path from post_parameters where parameter=? and value=?) and count > 0)"
-
-func (a *goBlog) getReactionsFromDatabase(p *post) (string, error) {
-	// Init
-	a.initReactions()
-	// Check cache
-	if val, cached := a.reactionsCache.Get(p.Path); cached {
-		// Return from cache
-		return val, nil
+func (a *goBlog) queryReactionCounts(ctx context.Context, path string) (reactionCounts, error) {
+	if a.db == nil || a.db.readDb == nil {
+		return "", errors.New("database not initialized")
 	}
-	// Get reactions
-	res, err, _ := a.reactionsSfg.Do(p.Path, func() (string, error) {
-		row, err := a.db.QueryRow(reactionsQuery, p.Path, a.getAllowedReactionsStr(p.Blog), reactionsPostParam, "false")
-		if err != nil {
-			return "", err
-		}
-		var jsonResult string
-		err = row.Scan(&jsonResult)
-		if err != nil {
-			return "", err
-		}
-		// Cache result
-		a.reactionsCache.Set(p.Path, jsonResult, reactionsCacheTTL, 1)
-		return jsonResult, nil
-	})
-	return res, err
+	return a.db.readReactionCounts(ctx, a.db.readDb, path)
+}
+
+func (db *database) readReactionCounts(ctx context.Context, conn sqlConnection, path string) (reactionCounts, error) {
+	row := db.queryRowOn(ctx, conn, `select (
+		select json_group_object(reaction, count) from reactions
+		where path = p.path and count > 0 and reaction_allowed(p.blog, reaction)
+		and not exists (select 1 from post_parameters where path = ?1 and parameter = 'reactions' and value = 'false')
+	) from posts p where p.path = ?1`, path)
+	var counts string
+	err := row.Scan(&counts)
+	return reactionCounts(counts), err
 }

@@ -163,7 +163,7 @@ func (a *goBlog) getBooleanSettingHandler(settingName string) http.HandlerFunc {
 	case addLikeContextSetting:
 		apply = func(cb *configBlog, b bool) { cb.addLikeContext = b }
 	case reactionsEnabledSetting:
-		apply = func(cb *configBlog, b bool) { cb.reactionsEnabled = b; a.purgeCache() }
+		apply = func(cb *configBlog, b bool) { cb.reactionsEnabled.Store(b); a.purgeCache() }
 	}
 	return a.booleanBlogSettingHandler(settingName, apply)
 }
@@ -181,18 +181,11 @@ func (a *goBlog) settingsUpdateReactions(w http.ResponseWriter, r *http.Request)
 	// Read values
 	reactions := r.FormValue("reactions") //nolint:gosec
 	// Update database
-	err := a.saveSettingValue(settingNameWithBlog(blog, reactionsSetting), reactions)
+	err := a.saveAllowedReactions(blog, reactions)
 	if err != nil {
 		a.serveError(w, r, "Failed to update reactions in database", http.StatusInternalServerError)
 		return
 	}
-	// Update config
-	bc.allowedReactions = lo.Filter(lo.Map(strings.Split(reactions, ","), func(s string, _ int) string {
-		return strings.TrimSpace(s)
-	}), func(s string, _ int) bool {
-		return s != ""
-	})
-	a.purgeReactionsCache()
 	a.purgeCache()
 	http.Redirect(w, r, bc.getRelativePath(settingsPath), http.StatusFound)
 }

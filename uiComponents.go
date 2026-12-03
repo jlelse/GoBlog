@@ -703,7 +703,7 @@ func (a *goBlog) renderPostReactions(hb *htmlbuilder.HTMLBuilder, p *post) {
 	if !a.reactionsEnabledForPost(p) {
 		return
 	}
-	hb.WriteElementOpen("div", "id", "reactions", "class", "actions", "data-path", p.Path, "data-allowed", strings.Join(a.getAllowedReactions(p.Blog), ","))
+	hb.WriteElementOpen("div", "id", "reactions", "class", "actions", "data-path", p.Path, "data-allowed", a.reactionOptions(p.Blog).csv)
 	hb.WriteElementClose("div")
 	hb.WriteElementOpen("script", "defer", "", "src", a.assetFileName("js/reactions.js"), "integrity", a.assetFileHash("js/reactions.js"))
 	hb.WriteElementClose("script")
@@ -728,7 +728,7 @@ func (a *goBlog) renderReactionSettings(hb *htmlbuilder.HTMLBuilder, rd *renderD
 	if a.reactionsEnabled(srd.blog) {
 		hb.WriteElementOpen("form", "class", "fw p", "method", "post")
 		hb.WriteTextElement("p", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "reactionsdesc"))
-		hb.WriteElementOpen("input", "type", "text", "name", "reactions", "value", strings.Join(a.getAllowedReactions(srd.blog), ","))
+		hb.WriteElementOpen("input", "type", "text", "name", "reactions", "value", a.reactionOptions(srd.blog).csv)
 		hb.WriteElementOpen(
 			"input", "type", "submit", "value", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "update"),
 			"formaction", rd.Blog.getRelativePath(settingsPath+settingsUpdateReactionsPath),
