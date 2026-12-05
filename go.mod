@@ -9,24 +9,24 @@ require (
 	git.jlel.se/jlelse/template-strings v0.0.0-20260916065505-405814d9142a
 	github.com/HBTGmbH/gosaxml v0.0.44
 	github.com/PuerkitoBio/goquery v1.14.0
-	github.com/alecthomas/chroma/v3 v3.0.0-alpha.7
+	github.com/alecthomas/chroma/v3 v3.1.0
 	github.com/araddon/dateparse v0.0.0-20210429162001-6b43995a97de
 	github.com/c2h5oh/datasize v0.0.0-20231215233829-aa82cc1e6500
 	github.com/coder/websocket v1.8.15
-	github.com/coreos/go-oidc/v3 v3.21.0
+	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/dchest/captcha v1.1.0
 	github.com/dmulholl/mp3lib v1.0.0
 	github.com/elnormous/contenttype v1.0.4
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6
 	github.com/emersion/go-smtp v0.26.0
-	github.com/go-acme/lego/v5 v5.8.2
+	github.com/go-acme/lego/v5 v5.9.0
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-chi/cors v1.2.2
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/gophertools/requests/v2 v2.26.0
-	github.com/goplus/ixgo v1.2.9
-	github.com/goplus/reflectx v1.8.4
+	github.com/goplus/ixgo v1.2.11
+	github.com/goplus/reflectx v1.8.6
 	github.com/gorilla/handlers v1.5.2
 	github.com/gorilla/sessions v1.4.0
 	github.com/gorilla/websocket v1.5.3
@@ -42,7 +42,7 @@ require (
 	github.com/mattn/go-sqlite3 v1.14.53
 	github.com/mergestat/timediff v0.0.4
 	github.com/microcosm-cc/bluemonday v1.0.27
-	github.com/mmcdole/gofeed v1.5.0
+	github.com/mmcdole/gofeed v1.6.0
 	github.com/nicholas-fedor/shoutrrr v0.25.1
 	github.com/paulmach/go.geojson v1.5.0
 	github.com/pquerna/otp v1.5.0
@@ -60,12 +60,12 @@ require (
 	github.com/vcraescu/go-paginator/v2 v2.0.0
 	github.com/wneessen/go-mail v0.8.2
 	github.com/yuin/goldmark-emoji/v2 v2.0.3
-	github.com/yuin/goldmark-highlighting/v3 v3.1.1
+	github.com/yuin/goldmark-highlighting/v3 v3.1.2
 	github.com/yuin/goldmark/v2 v2.1.16
 	go.hacdias.com/indielib v0.6.1
 	go.yaml.in/yaml/v4 v4.0.0
 	goftp.io/server/v2 v2.0.3
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/net v0.63.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
