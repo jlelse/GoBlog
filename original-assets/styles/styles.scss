@@ -466,6 +466,11 @@ article > .p-name:not(.visually-hidden) {
   * {
     text-align: center;
   }
+
+  button,
+  .button {
+    margin-bottom: 5px;
+  }
 }
 
 #shareModal {

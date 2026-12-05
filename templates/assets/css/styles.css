@@ -482,6 +482,10 @@ form.fw select {
 .actions * {
   text-align: center;
 }
+.actions button,
+.actions .button {
+  margin-bottom: 5px;
+}
 
 #shareModal {
   box-sizing: border-box;

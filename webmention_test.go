@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PuerkitoBio/goquery"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.goblog.app/app/pkgs/contenttype"
@@ -117,6 +119,43 @@ func Test_webmentionTargetBlog(t *testing.T) {
 
 	// Short links and aliases are not resolved
 	assert.Empty(t, app.webmentionTargetBlog("https://example.com/s/1"))
+}
+
+func TestWebmentionAdminReply(t *testing.T) {
+	app := &goBlog{cfg: createDefaultTestConfig(t)}
+	app.cfg.DefaultBlog = "first"
+	app.cfg.Blogs = map[string]*configBlog{
+		"first":  {DefaultSection: "posts", Sections: createDefaultSections()},
+		"second": {Path: "/second", DefaultSection: "posts", Sections: createDefaultSections()},
+	}
+	app.cfg.Micropub.ReplyParam = "responds-to"
+	require.NoError(t, app.initConfig(false))
+	require.NoError(t, app.initTemplateStrings())
+	require.NoError(t, app.createPost(&post{Blog: "second", Path: "/second/target"}))
+
+	source := "https://example.net/post?a=1&b=two#comment"
+	admin := httptest.NewRecorder()
+	app.render(admin, httptest.NewRequest(http.MethodGet, webmentionPath, nil), app.renderWebmentionAdmin, &renderData{
+		Data: &webmentionRenderData{mentions: []*mention{{ID: 1, Source: source, Target: app.getFullAddress("/second/target")}}},
+	})
+	doc, err := goquery.NewDocumentFromReader(admin.Body)
+	require.NoError(t, err)
+	href, ok := doc.Find("#mention-1 .actions a").Attr("href")
+	require.True(t, ok)
+	request := httptest.NewRequest(http.MethodGet, href, nil)
+	require.Equal(t, "/second/editor", request.URL.Path)
+	editor := httptest.NewRecorder()
+	app.serveEditor(editor, request.WithContext(context.WithValue(request.Context(), blogKey, "second")))
+	doc, err = goquery.NewDocumentFromReader(editor.Body)
+	require.NoError(t, err)
+	area := doc.Find("#editor-create")
+	assert.Equal(t, "/second/editor/ws?preview=1", area.AttrOr("data-ws", ""))
+	p := &post{Content: area.Text() + "\nMy reply"}
+	require.NoError(t, app.processContentAndParameters(p))
+	assert.Equal(t, []string{source}, p.Parameters["responds-to"])
+	assert.Equal(t, "second", p.Blog)
+	assert.Equal(t, statusPublished, p.Status)
+	assert.Equal(t, visibilityUnlisted, p.Visibility)
 }
 
 func Test_webmentions(t *testing.T) {

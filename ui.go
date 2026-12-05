@@ -1394,23 +1394,21 @@ func (a *goBlog) renderWebmentionAdmin(hb *htmlbuilder.HTMLBuilder, rd *renderDa
 					hb.WriteElementOpen("br")
 				}
 				hb.WriteElementClose("p")
-				// Reply to mention (hidden form, submitted via the button in the actions row)
-				replyFormID := fmt.Sprintf("reply-%d", m.ID)
 				replyEditorPath := rd.Blog.getRelativePath(editorPath)
 				if replyBlog := a.webmentionTargetBlog(m.Target); replyBlog != "" {
 					replyEditorPath = a.getRelativePath(replyBlog, editorPath)
 				}
-				hb.WriteElementOpen("form", "id", replyFormID, "class", "hide", "method", "get", "action", replyEditorPath)
-				hb.WriteElementOpen("input", "type", "hidden", "name", "p:"+a.cfg.Micropub.ReplyParam, "value", m.Source)
-				hb.WriteElementOpen("input", "type", "hidden", "name", "p:visibility", "value", string(visibilityUnlisted))
-				hb.WriteElementOpen("input", "type", "hidden", "name", "p:status", "value", string(statusPublished))
-				hb.WriteElementClose("form")
+				replyParams := url.Values{
+					"p:" + a.cfg.Micropub.ReplyParam: {m.Source},
+					"p:visibility":                   {string(visibilityUnlisted)},
+					"p:status":                       {string(statusPublished)},
+				}
 				// Actions
 				hb.WriteElementOpen("form", "method", "post", "class", "actions")
 				hb.WriteElementOpen("input", "type", "hidden", "name", "mentionid", "value", m.ID)
 				hb.WriteElementOpen("input", "type", "hidden", "name", "redir", "value", fmt.Sprintf("%s#mention-%d", wrd.url(wrd.page), m.ID))
 				// Reply to mention
-				hb.WriteElementOpen("input", "type", "submit", "form", replyFormID, "value", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "reply"))
+				hb.WriteTextElement("a", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "reply"), "class", "button", "href", replyEditorPath+"?"+replyParams.Encode())
 				if m.Status == webmentionStatusVerified {
 					// Approve verified mention
 					hb.WriteElementOpen("input", "type", "submit", "formaction", "/webmention/approve", "value", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "approve"))
@@ -1482,17 +1480,22 @@ func (a *goBlog) renderEditor(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 				"class", "confirm", "data-confirmmessage", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "editorusetemplateconfirm"),
 			)
 			a.renderEditorToolbar(hb, rd.Blog.Lang)
-			hb.WriteElementOpen(
-				"textarea",
+			template := a.editorPostTemplate(rd.BlogString, rd.Blog, edrd.presetParams)
+			content := ""
+			wsPath := "/editor/ws?preview=1&sync=1"
+			if len(edrd.presetParams[a.cfg.Micropub.ReplyParam]) > 0 {
+				content = template
+				wsPath = "/editor/ws?preview=1"
+			}
+			hb.WriteTextElement(
+				"textarea", content,
 				"id", "editor-create",
 				"name", "content",
 				"class", "monospace h400p",
-				"id", "create-input",
 				"data-preview", "post-preview",
-				"data-ws", rd.Blog.getRelativePath("/editor/ws?preview=1&sync=1"),
-				"data-template", a.editorPostTemplate(rd.BlogString, rd.Blog, edrd.presetParams),
+				"data-ws", rd.Blog.getRelativePath(wsPath),
+				"data-template", template,
 			)
-			hb.WriteElementClose("textarea")
 			for i := 1; i <= 3; i++ {
 				hb.WriteElementOpen("input", "type", "file", "name", fmt.Sprintf("files%d", i), "multiple", "")
 			}
