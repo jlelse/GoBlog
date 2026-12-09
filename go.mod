@@ -12,7 +12,7 @@ require (
 	github.com/alecthomas/chroma/v3 v3.1.0
 	github.com/araddon/dateparse v0.0.0-20210429162001-6b43995a97de
 	github.com/c2h5oh/datasize v0.0.0-20231215233829-aa82cc1e6500
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/dchest/captcha v1.1.0
 	github.com/dmulholl/mp3lib v1.0.0
@@ -29,7 +29,7 @@ require (
 	github.com/goplus/reflectx v1.8.6
 	github.com/gorilla/handlers v1.5.2
 	github.com/gorilla/sessions v1.4.0
-	github.com/gorilla/websocket v1.5.3
+	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	github.com/jlaffaye/ftp v0.2.4
 	github.com/jlelse/feeds v1.4.0
 	github.com/justinas/alice v1.2.0
@@ -42,8 +42,8 @@ require (
 	github.com/mattn/go-sqlite3 v1.14.53
 	github.com/mergestat/timediff v0.0.4
 	github.com/microcosm-cc/bluemonday v1.0.27
-	github.com/mmcdole/gofeed v1.6.0
-	github.com/nicholas-fedor/shoutrrr v0.25.1
+	github.com/mmcdole/gofeed v1.7.0
+	github.com/nicholas-fedor/shoutrrr v0.26.0
 	github.com/paulmach/go.geojson v1.5.0
 	github.com/pquerna/otp v1.5.0
 	github.com/samber/go-singleflightx v1.0.0
@@ -61,12 +61,12 @@ require (
 	github.com/wneessen/go-mail v0.8.2
 	github.com/yuin/goldmark-emoji/v2 v2.0.3
 	github.com/yuin/goldmark-highlighting/v3 v3.1.2
-	github.com/yuin/goldmark/v2 v2.1.16
+	github.com/yuin/goldmark/v2 v2.1.17
 	go.hacdias.com/indielib v0.6.1
 	go.yaml.in/yaml/v4 v4.0.0
 	goftp.io/server/v2 v2.0.3
 	golang.org/x/crypto v0.60.0
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/text v0.44.0
