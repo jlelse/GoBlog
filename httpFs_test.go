@@ -28,7 +28,6 @@ func Test_httpFs(t *testing.T) {
 			"/-/leaflet/leaflet.js",
 			"/-/leaflet/leaflet.css",
 			"/-/leaflet/markercluster.js",
-			"/-/leaflet/markercluster.css",
 			"/-/leaflet/markercluster.default.css",
 		})
 	})

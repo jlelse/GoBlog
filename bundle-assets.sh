@@ -6,7 +6,7 @@ set -euo pipefail
 # Also generates bundleHashes.go for the CSP header.
 
 LEAFLET_VERSION="1.9.4"
-MARKERCLUSTER_VERSION="1.5.3"
+MARKERCLUSTER_VERSION="2.0.0"
 HLSJS_VERSION="1.7.4"
 MAPLIBRE_VERSION="5.6.2"
 
@@ -47,8 +47,7 @@ _download "https://unpkg.com/leaflet@${LEAFLET_VERSION}/dist/leaflet.js" "${LEAF
 _download "https://unpkg.com/leaflet@${LEAFLET_VERSION}/dist/leaflet.css" "${LEAFLET_DIR}/leaflet.css"
 
 # Download Leaflet MarkerCluster plugin files
-_download "https://unpkg.com/leaflet.markercluster@${MARKERCLUSTER_VERSION}/dist/leaflet.markercluster.js" "${LEAFLET_DIR}/markercluster.js"
-_download "https://unpkg.com/leaflet.markercluster@${MARKERCLUSTER_VERSION}/dist/MarkerCluster.css" "${LEAFLET_DIR}/markercluster.css"
+_download "https://unpkg.com/leaflet.markercluster@${MARKERCLUSTER_VERSION}/dist/leaflet.markercluster-global.js" "${LEAFLET_DIR}/markercluster.js"
 _download "https://unpkg.com/leaflet.markercluster@${MARKERCLUSTER_VERSION}/dist/MarkerCluster.Default.css" "${LEAFLET_DIR}/markercluster.default.css"
 
 # Download hls.js
@@ -115,7 +114,6 @@ if [ -f "${TEMPLATES_JS_DIR}/geomap.js" ]; then
   sed -E -i \
     -e "s|(/-/leaflet/leaflet\.css\?v=)[^'\"[:space:]]+|\\1${LEAFLET_VERSION}|g" \
     -e "s|(/-/leaflet/leaflet\.js\?v=)[^'\"[:space:]]+|\\1${LEAFLET_VERSION}|g" \
-    -e "s|(/-/leaflet/markercluster\.css\?v=)[^'\"[:space:]]+|\\1${MARKERCLUSTER_VERSION}|g" \
     -e "s|(/-/leaflet/markercluster\.default\.css\?v=)[^'\"[:space:]]+|\\1${MARKERCLUSTER_VERSION}|g" \
     -e "s|(/-/leaflet/markercluster\.js\?v=)[^'\"[:space:]]+|\\1${MARKERCLUSTER_VERSION}|g" \
     "${TEMPLATES_JS_DIR}/geomap.js"

@@ -88,7 +88,7 @@
         }).addTo(map)
 
         // Load map features
-        const cluster = L.markerClusterGroup().addTo(map)
+        const cluster = new L.MarkerClusterGroup().addTo(map)
 
         function fitFeatures() {
             // Make the map fit the features
@@ -190,8 +190,7 @@
 
     // CSS
     loadStylesheet('/-/leaflet/leaflet.css?v=1.9.4')
-    loadStylesheet('/-/leaflet/markercluster.css?v=1.5.3')
-    loadStylesheet('/-/leaflet/markercluster.default.css?v=1.5.3')
+    loadStylesheet('/-/leaflet/markercluster.default.css?v=2.0.0')
 
     // JS
     const script = document.createElement('script')
@@ -200,8 +199,8 @@
     script.onload = function () {
         // Marker Cluster plugin
         const plugin = document.createElement('script')
-        plugin.src = '/-/leaflet/markercluster.js?v=1.5.3'
-        plugin.integrity = 'sha256-se80zO4Ps22Fb/RxnHWQRqDhQpPbv51THZaXNUgRaLw='
+        plugin.src = '/-/leaflet/markercluster.js?v=2.0.0'
+        plugin.integrity = 'sha256-F/lBxGu6xbAxN91oF3UmMBGdEwLa71zH0tqnty6Crj4='
         plugin.onload = loadMap
         document.head.appendChild(plugin)
     }
