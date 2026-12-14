@@ -5,13 +5,14 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/gob"
-	"encoding/json"
+	"encoding/json/v2"
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.goblog.app/app/pkgs/activitypub"
@@ -159,6 +160,50 @@ func Test_apShowFollowers(t *testing.T) {
 	followers, err := app.db.apGetAllFollowers("testblog")
 	require.NoError(t, err)
 	assert.Len(t, followers, 2)
+
+	require.NoError(t, app.db.apAddFollower("other", "https://remote.example/users/other", "inbox", "other"))
+	w := httptest.NewRecorder()
+	followersHandler(app).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/testblog", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var collection struct {
+		ID         string   `json:"id"`
+		Type       string   `json:"type"`
+		TotalItems int      `json:"totalItems"`
+		Items      []string `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &collection))
+	assert.Equal(t, "https://example.com/activitypub/followers/testblog", collection.ID)
+	assert.Equal(t, "Collection", collection.Type)
+	assert.Equal(t, 2, collection.TotalItems)
+	assert.ElementsMatch(t, []string{"https://remote.example/users/alice", "https://remote.example/users/bob"}, collection.Items)
+}
+
+func followersHandler(app *goBlog) http.Handler {
+	router := chi.NewRouter()
+	router.Get("/{blog}", app.apShowFollowers)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		router.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), asRequestKey, true)))
+	})
+}
+
+func BenchmarkAPFollowers(b *testing.B) {
+	app := &goBlog{cfg: createDefaultTestConfig(b)}
+	require.NoError(b, app.initConfig(false))
+	_, err := app.db.Exec(`with recursive ids(i) as (
+		select 1 union all select i+1 from ids where i < 1000
+	) insert into activitypub_followers(blog, follower, inbox, username)
+	select ?, 'https://remote.example/users/' || i, 'https://remote.example/inbox', '@user' || i || '@remote.example' from ids`, app.cfg.DefaultBlog)
+	require.NoError(b, err)
+	handler := followersHandler(app)
+	req := httptest.NewRequest(http.MethodGet, "/"+app.cfg.DefaultBlog, nil)
+	b.ReportAllocs()
+	for b.Loop() {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || w.Body.Len() < 30000 {
+			b.Fatal("missing followers response")
+		}
+	}
 }
 
 func Test_apGetFollowersCollectionId(t *testing.T) {
@@ -412,7 +457,7 @@ func Test_apMoveFollowers(t *testing.T) {
 				"alsoKnownAs": []string{"https://example.com"},
 			}
 			w.Header().Set("Content-Type", "application/activity+json")
-			_ = json.NewEncoder(w).Encode(actor)
+			_ = json.MarshalWrite(w, actor)
 		}))
 		defer targetServer.Close()
 

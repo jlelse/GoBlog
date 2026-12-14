@@ -1,7 +1,7 @@
 package activitypub
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"testing"
 	"time"
 
@@ -242,6 +242,19 @@ func TestNoteMarshaling(t *testing.T) {
 	assert.Equal(t, "Hello, world!", unmarshaled.Content.First().String())
 }
 
+func TestEmptyActorSummary(t *testing.T) {
+	person := PersonNew("https://example.com/alice")
+	person.Summary = NaturalLanguageValues{{Lang: "en", Value: ""}}
+	person.Name = NaturalLanguageValues{}
+	data, err := json.Marshal(person)
+	require.NoError(t, err)
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(data, &fields))
+	assert.Equal(t, "", fields["summary"])
+	assert.NotContains(t, fields, "name")
+	assert.NotContains(t, fields, "content")
+}
+
 func TestPersonMarshaling(t *testing.T) {
 	person := PersonNew(IRI("https://example.com/users/alice"))
 	person.Name = NaturalLanguageValues{{Lang: "en", Value: "Alice"}}
@@ -329,6 +342,41 @@ func TestCollectionMarshaling(t *testing.T) {
 	assert.Equal(t, collection.ID, unmarshaled.ID)
 	assert.Equal(t, uint(2), unmarshaled.TotalItems)
 	assert.Len(t, unmarshaled.Items, 2)
+}
+
+func TestIRICollectionMarshaling(t *testing.T) {
+	const id = IRI("https://example.com/followers")
+	for _, ids := range [][]string{nil, {"https://example.com/alice"}, {"https://example.com/alice", "https://example.com/bob?a=1&b=2"}} {
+		collection := CollectionNew(id)
+		for _, iri := range ids {
+			collection.Items.Append(IRI(iri))
+		}
+		collection.TotalItems = uint(len(ids))
+		want, err := json.Marshal(collection)
+		require.NoError(t, err)
+		data, err := json.Marshal(IRICollectionNew(id, ids))
+		require.NoError(t, err)
+		require.JSONEq(t, string(want), string(data))
+
+		decoded, err := UnmarshalJSON(data)
+		require.NoError(t, err)
+		require.Equal(t, collection, decoded)
+	}
+}
+
+func TestCollectionWireFormat(t *testing.T) {
+	const id = IRI("https://example.com/followers")
+	data, err := json.Marshal(IRICollectionNew(id, nil))
+	require.NoError(t, err)
+	require.JSONEq(t, `{"id":"https://example.com/followers","type":"Collection"}`, string(data))
+
+	const mixed = `{"type":"Collection","totalItems":2,"items":["https://example.com/a",{"type":"Note","content":"<p>A & B</p>"}]}`
+	item, err := UnmarshalJSON([]byte(mixed))
+	require.NoError(t, err)
+	data, err = json.Marshal(item)
+	require.NoError(t, err)
+	require.JSONEq(t, mixed, string(data))
+	require.Contains(t, string(data), "<p>A & B</p>")
 }
 
 func TestJSONLDMarshaling(t *testing.T) {

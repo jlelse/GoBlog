@@ -9,6 +9,39 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func BenchmarkIndexPagination(b *testing.B) {
+	app := &goBlog{cfg: createDefaultTestConfig(b)}
+	require.NoError(b, app.initConfig(false))
+	_, err := app.db.Exec(`with recursive ids(i) as (
+		select 1 union all select i+1 from ids where i < 10000
+	) insert into posts(path, blog, section, status, visibility, published, content)
+	select '/post/' || i, ?, case i%2 when 0 then 'posts' else 'notes' end,
+		'published', 'public', strftime('%Y-%m-%dT%H:%M:%SZ', '2020-01-01', '+' || i || ' hours'), 'post' from ids`, app.cfg.DefaultBlog)
+	require.NoError(b, err)
+	cfg := &postsRequestConfig{
+		blogs: []string{app.cfg.DefaultBlog}, sections: []string{"posts", "notes"},
+		status: []postStatus{statusPublished}, visibility: []postVisibility{visibilityPublic}, priorityOrder: true,
+	}
+	b.Run("count", func(b *testing.B) {
+		for b.Loop() {
+			n, err := app.db.countPosts(cfg)
+			if err != nil || n != 10000 {
+				b.Fatalf("count = %d, err = %v", n, err)
+			}
+		}
+	})
+	b.Run("firstPage", func(b *testing.B) {
+		page := *cfg
+		page.limit = 10
+		for b.Loop() {
+			posts, err := app.getPosts(&page)
+			if err != nil || len(posts) != 10 || posts[0].Path != "/post/10000" {
+				b.Fatalf("unexpected page: %v, err = %v", posts, err)
+			}
+		}
+	})
+}
+
 func Test_taxonomyCounts(t *testing.T) {
 	app := &goBlog{cfg: createDefaultTestConfig(t)}
 	require.NoError(t, app.initConfig(false))

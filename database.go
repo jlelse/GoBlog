@@ -253,6 +253,26 @@ func (db *database) QueryContext(ctx context.Context, query string, args ...any)
 	return db.readDb.QueryContext(ctx, query, args...) //nolint:sqlclosecheck
 }
 
+func (db *database) queryStrings(ctx context.Context, query string, args ...any) ([]string, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var values []string
+	var value string
+	for rows.Next() {
+		if err := rows.Scan(&value); err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return values, nil
+}
+
 func (db *database) QueryRow(query string, args ...any) (*sql.Row, error) {
 	return db.QueryRowContext(context.Background(), query, args...)
 }

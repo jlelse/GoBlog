@@ -10,7 +10,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/v2"
 	"encoding/pem"
 	"encoding/xml"
 	"errors"
@@ -160,7 +160,7 @@ func (a *goBlog) apHandleWebfinger(w http.ResponseWriter, r *http.Request) {
 	}
 	// Encode
 	a.respondWithMinified(w, r, contenttype.JSON, "application/jrd+json"+contenttype.CharsetUtf8Suffix, func(buf io.Writer) error {
-		return json.NewEncoder(buf).Encode(map[string]any{
+		return json.MarshalWrite(buf, map[string]any{
 			"subject": a.webfingerAccts[apIri],
 			"aliases": []string{a.webfingerAccts[apIri], apIri},
 			"links": []map[string]string{
@@ -444,18 +444,19 @@ func (a *goBlog) apShowFollowers(w http.ResponseWriter, r *http.Request) {
 		a.serveError(w, r, "Blog not found", http.StatusNotFound)
 		return
 	}
+	if asRequest, ok := r.Context().Value(asRequestKey).(bool); ok && asRequest {
+		ids, err := a.db.apGetFollowerIDs(r.Context(), blogName)
+		if err != nil {
+			a.serveError(w, r, "Failed to get followers", http.StatusInternalServerError)
+			return
+		}
+		collection := ap.IRICollectionNew(a.apGetFollowersCollectionID(blogName), ids)
+		a.serveAPItem(w, r, http.StatusOK, collection)
+		return
+	}
 	followers, err := a.db.apGetAllFollowers(blogName)
 	if err != nil {
 		a.serveError(w, r, "Failed to get followers", http.StatusInternalServerError)
-		return
-	}
-	if asRequest, ok := r.Context().Value(asRequestKey).(bool); ok && asRequest {
-		followersCollection := ap.CollectionNew(a.apGetFollowersCollectionID(blogName))
-		for _, follower := range followers {
-			followersCollection.Items.Append(ap.IRI(follower.follower))
-		}
-		followersCollection.TotalItems = uint(len(followers))
-		a.serveAPItem(w, r, http.StatusOK, followersCollection)
 		return
 	}
 	a.render(w, r, a.renderActivityPubFollowers, &renderData{
@@ -467,24 +468,12 @@ func (a *goBlog) apShowFollowers(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (db *database) apGetAllInboxes(blog string) (inboxes []string, err error) {
-	rows, err := db.Query("select distinct inbox from activitypub_followers where blog = @blog", sql.Named("blog", blog))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var inbox string
-	for rows.Next() {
-		err = rows.Scan(&inbox)
-		if err != nil {
-			return nil, err
-		}
-		inboxes = append(inboxes, inbox)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, err
-	}
-	return inboxes, nil
+func (db *database) apGetFollowerIDs(ctx context.Context, blog string) ([]string, error) {
+	return db.queryStrings(ctx, "select follower from activitypub_followers where blog = ?", blog)
+}
+
+func (db *database) apGetAllInboxes(blog string) ([]string, error) {
+	return db.queryStrings(context.Background(), "select distinct inbox from activitypub_followers where blog = ?", blog)
 }
 
 type apFollower struct {

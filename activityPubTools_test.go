@@ -1,7 +1,7 @@
 package main
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -52,7 +52,7 @@ func Test_apAddFollowerManually(t *testing.T) {
 				"preferredUsername": "alice",
 			}
 			w.Header().Set("Content-Type", "application/activity+json")
-			_ = json.NewEncoder(w).Encode(actor)
+			_ = json.MarshalWrite(w, actor)
 		}))
 		actorServerURL = actorServer.URL
 		defer actorServer.Close()
@@ -91,7 +91,7 @@ func Test_apAddFollowerManually(t *testing.T) {
 				},
 			}
 			w.Header().Set("Content-Type", "application/activity+json")
-			_ = json.NewEncoder(w).Encode(actor)
+			_ = json.MarshalWrite(w, actor)
 		}))
 		actorServerURL = actorServer.URL
 		defer actorServer.Close()
@@ -129,7 +129,7 @@ func Test_apAddFollowerManually(t *testing.T) {
 				"preferredUsername": "noinbox",
 			}
 			w.Header().Set("Content-Type", "application/activity+json")
-			_ = json.NewEncoder(w).Encode(actor)
+			_ = json.MarshalWrite(w, actor)
 		}))
 		actorServerURL = actorServer.URL
 		defer actorServer.Close()
@@ -150,7 +150,7 @@ func Test_apAddFollowerManually(t *testing.T) {
 				"preferredUsername": "charlie",
 			}
 			w.Header().Set("Content-Type", "application/activity+json")
-			_ = json.NewEncoder(w).Encode(actor)
+			_ = json.MarshalWrite(w, actor)
 		}))
 		actorServerURL = actorServer.URL
 		defer actorServer.Close()
@@ -225,7 +225,7 @@ func Test_apCheckFollowers(t *testing.T) {
 				"preferredUsername": "active",
 			}
 			w.Header().Set("Content-Type", "application/activity+json")
-			_ = json.NewEncoder(w).Encode(actor)
+			_ = json.MarshalWrite(w, actor)
 		}))
 		defer activeServer.Close()
 
@@ -277,7 +277,7 @@ func Test_apCheckFollowers(t *testing.T) {
 				"movedTo":           "https://newserver.example/users/moved",
 			}
 			w.Header().Set("Content-Type", "application/activity+json")
-			_ = json.NewEncoder(w).Encode(actor)
+			_ = json.MarshalWrite(w, actor)
 		}))
 		defer movedServer.Close()
 
@@ -311,7 +311,7 @@ func Test_apCheckFollowers(t *testing.T) {
 				"preferredUsername": "active2",
 			}
 			w.Header().Set("Content-Type", "application/activity+json")
-			_ = json.NewEncoder(w).Encode(actor)
+			_ = json.MarshalWrite(w, actor)
 		}))
 		defer activeServer.Close()
 
@@ -332,7 +332,7 @@ func Test_apCheckFollowers(t *testing.T) {
 				"movedTo":           "https://newplace.example/users/moved2",
 			}
 			w.Header().Set("Content-Type", "application/activity+json")
-			_ = json.NewEncoder(w).Encode(actor)
+			_ = json.MarshalWrite(w, actor)
 		}))
 		defer movedServer.Close()
 

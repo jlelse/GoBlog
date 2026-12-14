@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"strings"
@@ -33,7 +33,7 @@ func (a *goBlog) apFetchWebfinger(ctx context.Context, user, instance string) (*
 			Fetch(ctx)
 		_ = pw.CloseWithError(err)
 	}()
-	err := json.NewDecoder(io.LimitReader(pr, 100*bodylimit.KB)).Decode(wf)
+	err := json.UnmarshalRead(io.LimitReader(pr, 100*bodylimit.KB), wf)
 	_ = pr.CloseWithError(err)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query webfinger for %s@%s: %w", user, instance, err)

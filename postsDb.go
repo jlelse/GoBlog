@@ -485,6 +485,10 @@ type postsRequestConfig struct {
 }
 
 func buildPostsQuery(c *postsRequestConfig, selection string) (query string, args []any, err error) {
+	return buildPostsQueryWithOrder(c, selection, true)
+}
+
+func buildPostsQueryWithOrder(c *postsRequestConfig, selection string, ordered bool) (query string, args []any, err error) {
 	queryBuilder := builderpool.Get()
 	defer builderpool.Put(queryBuilder)
 	// Selection
@@ -638,19 +642,20 @@ func buildPostsQuery(c *postsRequestConfig, selection string) (query string, arg
 		args = append(args, sql.Named("usesfile", c.usesFile))
 	}
 	// Order
-	queryBuilder.WriteString(" order by ")
-	if c.randomOrder {
-		queryBuilder.WriteString("random()")
-	} else {
-		if c.priorityOrder {
-			queryBuilder.WriteString("priority desc, published")
+	if ordered {
+		queryBuilder.WriteString(" order by ")
+		if c.randomOrder {
+			queryBuilder.WriteString("random()")
 		} else {
+			if c.priorityOrder {
+				queryBuilder.WriteString("priority desc, ")
+			}
 			queryBuilder.WriteString("published")
-		}
-		if c.ascendingOrder {
-			queryBuilder.WriteString(" asc")
-		} else {
-			queryBuilder.WriteString(" desc")
+			if c.ascendingOrder {
+				queryBuilder.WriteString(" asc")
+			} else {
+				queryBuilder.WriteString(" desc")
+			}
 		}
 	}
 	// Limit & Offset
@@ -832,11 +837,12 @@ func (db *database) countPosts(config *postsRequestConfig) (int, error) {
 }
 
 func (db *database) queryPostCount(config *postsRequestConfig) (count int, err error) {
-	query, params, err := buildPostsQuery(config, "path")
+	// Each row is a unique post. Ordering cannot affect the count, even with a limit and offset.
+	query, params, err := buildPostsQueryWithOrder(config, "1", false)
 	if err != nil {
 		return
 	}
-	row, err := db.QueryRow("select count(distinct path) from ("+query+")", params...)
+	row, err := db.QueryRow("select count(*) from ("+query+")", params...)
 	if err != nil {
 		return
 	}

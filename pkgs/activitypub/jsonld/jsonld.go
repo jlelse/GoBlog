@@ -3,7 +3,7 @@ package jsonld
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/v2"
 
 	"go.goblog.app/app/pkgs/bufferpool"
 )
@@ -13,47 +13,27 @@ type IRI string
 
 // ContextBuilder helps build JSON-LD contexts
 type ContextBuilder struct {
-	contexts []any
+	contexts []IRI
 }
 
 // WithContext creates a new ContextBuilder with the given contexts
 func WithContext(contexts ...IRI) *ContextBuilder {
-	cb := &ContextBuilder{
-		contexts: make([]any, len(contexts)),
-	}
-	for i, c := range contexts {
-		cb.contexts[i] = string(c)
-	}
-	return cb
+	return &ContextBuilder{contexts: contexts}
 }
 
 // Marshal marshals an object with the configured contexts
 func (cb *ContextBuilder) Marshal(obj any) ([]byte, error) {
-	// Marshal the object using an encoder with HTML escaping disabled
 	objBuf := bufferpool.Get()
 	defer bufferpool.Put(objBuf)
-	objEnc := json.NewEncoder(objBuf)
-	objEnc.SetEscapeHTML(false)
-	if err := objEnc.Encode(obj); err != nil {
+	if err := json.MarshalWrite(objBuf, obj); err != nil {
 		return nil, err
 	}
-	objData := objBuf.Bytes()
-	// Remove trailing newline added by Encoder
-	objData = bytes.TrimSuffix(objData, []byte("\n"))
-	// Remove the opening brace if present
-	objData = bytes.TrimPrefix(objData, []byte("{"))
+	objData := bytes.TrimPrefix(objBuf.Bytes(), []byte("{"))
 
-	// Marshal the context using an encoder with HTML escaping disabled
-	ctxBuf := bufferpool.Get()
-	defer bufferpool.Put(ctxBuf)
-	ctxEnc := json.NewEncoder(ctxBuf)
-	ctxEnc.SetEscapeHTML(false)
-	if err := ctxEnc.Encode(cb.contexts); err != nil {
+	ctxData, err := json.Marshal(cb.contexts)
+	if err != nil {
 		return nil, err
 	}
-	ctxData := ctxBuf.Bytes()
-	// Remove trailing newline
-	ctxData = bytes.TrimSuffix(ctxData, []byte("\n"))
 
 	// Build the output manually to preserve field order
 	// Start with {"@context": and the marshaled context

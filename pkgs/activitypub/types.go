@@ -109,6 +109,11 @@ type NaturalLanguageValue struct {
 // NaturalLanguageValues is a collection of language-tagged values
 type NaturalLanguageValues []NaturalLanguageValue
 
+// IsZero distinguishes a missing value from an explicitly empty string.
+func (n NaturalLanguageValues) IsZero() bool {
+	return len(n) == 0
+}
+
 // First returns the first value
 func (n NaturalLanguageValues) First() NaturalLanguageValue {
 	if len(n) > 0 {
@@ -167,9 +172,9 @@ type Object struct {
 	Context      any                   `json:"@context,omitempty"`
 	ID           IRI                   `json:"id,omitempty"`
 	Type         ActivityType          `json:"type,omitempty"`
-	Name         NaturalLanguageValues `json:"name,omitempty"`
-	Summary      NaturalLanguageValues `json:"summary,omitempty"`
-	Content      NaturalLanguageValues `json:"content,omitempty"`
+	Name         NaturalLanguageValues `json:"name,omitzero"`
+	Summary      NaturalLanguageValues `json:"summary,omitzero"`
+	Content      NaturalLanguageValues `json:"content,omitzero"`
 	MediaType    MimeType              `json:"mediaType,omitempty"`
 	URL          Item                  `json:"url,omitempty"`
 	Href         Item                  `json:"href,omitempty"`
@@ -209,7 +214,11 @@ type Note = Object
 // Actor represents an ActivityPub actor
 type Actor struct {
 	Object
-	PreferredUsername  NaturalLanguageValues `json:"preferredUsername,omitempty"`
+	ActorFields
+}
+
+type ActorFields struct {
+	PreferredUsername  NaturalLanguageValues `json:"preferredUsername,omitzero"`
 	Inbox              IRI                   `json:"inbox,omitempty"`
 	Outbox             IRI                   `json:"outbox,omitempty"`
 	Following          IRI                   `json:"following,omitempty"`
@@ -262,6 +271,19 @@ func (a *Activity) IsObject() bool {
 // Collection represents an ActivityPub Collection
 type Collection struct {
 	Object
-	TotalItems uint           `json:"totalItems,omitempty"`
+	CollectionFields
+}
+
+type CollectionFields struct {
+	TotalItems uint           `json:"totalItems,omitzero"`
 	Items      ItemCollection `json:"items,omitempty"`
+}
+
+// IRICollection encodes an IRI-only collection without wrapping each string in an Item.
+// Use Collection to parse incoming collections, which may also contain objects.
+type IRICollection struct {
+	ID         IRI          `json:"id"`
+	Type       ActivityType `json:"type"`
+	TotalItems uint         `json:"totalItems,omitzero"`
+	Items      []string     `json:"items,omitempty"`
 }

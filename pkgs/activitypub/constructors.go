@@ -10,16 +10,24 @@ func ObjectNew(typ ActivityType) *Object {
 // PersonNew creates a new Person with the given ID
 func PersonNew(id IRI) *Actor {
 	return &Actor{
-		Type: PersonType,
-		ID:   id,
+		Object: Object{Type: PersonType, ID: id},
 	}
 }
 
 // CollectionNew creates a new Collection with the given ID
 func CollectionNew(id IRI) *Collection {
 	return &Collection{
-		Type: CollectionType,
-		ID:   id,
+		Object: Object{Type: CollectionType, ID: id},
+	}
+}
+
+// IRICollectionNew creates a collection backed by the supplied IRIs.
+func IRICollectionNew(id IRI, items []string) *IRICollection {
+	return &IRICollection{
+		ID:         id,
+		Type:       CollectionType,
+		TotalItems: uint(len(items)),
+		Items:      items,
 	}
 }
 

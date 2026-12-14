@@ -1,7 +1,8 @@
 package activitypub
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"time"
 )
@@ -64,10 +65,10 @@ func (o *Object) UnmarshalJSON(data []byte) error {
 		Content      NaturalLanguageValues `json:"content,omitempty"`
 		ContentMap   NaturalLanguageValues `json:"contentMap,omitempty"`
 		MediaType    MimeType              `json:"mediaType,omitempty"`
-		URL          json.RawMessage       `json:"url,omitempty"`
-		Href         json.RawMessage       `json:"href,omitempty"`
-		AttributedTo json.RawMessage       `json:"attributedTo,omitempty"`
-		InReplyTo    json.RawMessage       `json:"inReplyTo,omitempty"`
+		URL          jsontext.Value        `json:"url,omitempty"`
+		Href         jsontext.Value        `json:"href,omitempty"`
+		AttributedTo jsontext.Value        `json:"attributedTo,omitempty"`
+		InReplyTo    jsontext.Value        `json:"inReplyTo,omitempty"`
 		To           ItemCollection        `json:"to,omitempty"`
 		CC           ItemCollection        `json:"cc,omitempty"`
 		Tag          ItemCollection        `json:"tag,omitempty"`
@@ -141,15 +142,15 @@ func (o *Object) UnmarshalJSON(data []byte) error {
 // UnmarshalJSON populates Activity, converting interface fields.
 func (a *Activity) UnmarshalJSON(data []byte) error {
 	type raw struct {
-		ID        IRI             `json:"id,omitempty"`
-		Type      ActivityType    `json:"type,omitempty"`
-		Actor     json.RawMessage `json:"actor,omitempty"`
-		Object    json.RawMessage `json:"object,omitempty"`
-		Target    json.RawMessage `json:"target,omitempty"`
-		To        ItemCollection  `json:"to,omitempty"`
-		CC        ItemCollection  `json:"cc,omitempty"`
-		Published time.Time       `json:"published,omitzero"`
-		Updated   time.Time       `json:"updated,omitzero"`
+		ID        IRI            `json:"id,omitempty"`
+		Type      ActivityType   `json:"type,omitempty"`
+		Actor     jsontext.Value `json:"actor,omitempty"`
+		Object    jsontext.Value `json:"object,omitempty"`
+		Target    jsontext.Value `json:"target,omitempty"`
+		To        ItemCollection `json:"to,omitempty"`
+		CC        ItemCollection `json:"cc,omitempty"`
+		Published time.Time      `json:"published,omitzero"`
+		Updated   time.Time      `json:"updated,omitzero"`
 	}
 	var r raw
 	if err := json.Unmarshal(data, &r); err != nil {
@@ -194,36 +195,20 @@ func (p *Actor) UnmarshalJSON(data []byte) error {
 	}
 
 	type extras struct {
-		PreferredUsername    NaturalLanguageValues `json:"preferredUsername,omitempty"`
+		ActorFields
 		PreferredUsernameMap NaturalLanguageValues `json:"preferredUsernameMap,omitempty"`
-		Inbox                IRI                   `json:"inbox,omitempty"`
-		Outbox               IRI                   `json:"outbox,omitempty"`
-		Following            IRI                   `json:"following,omitempty"`
-		Followers            IRI                   `json:"followers,omitempty"`
-		PublicKey            PublicKey             `json:"publicKey"`
-		Endpoints            *Endpoints            `json:"endpoints,omitempty"`
-		Icon                 json.RawMessage       `json:"icon,omitempty"`
-		MovedTo              json.RawMessage       `json:"movedTo,omitempty"`
-		AlsoKnownAs          ItemCollection        `json:"alsoKnownAs,omitempty"`
-		AttributionDomains   ItemCollection        `json:"attributionDomains,omitempty"`
+		Icon                 jsontext.Value        `json:"icon,omitempty"`
+		MovedTo              jsontext.Value        `json:"movedTo,omitempty"`
 	}
 	var ex extras
 	if err := json.Unmarshal(data, &ex); err != nil {
 		return err
 	}
 
-	p.PreferredUsername = ex.PreferredUsername
+	p.ActorFields = ex.ActorFields
 	if len(p.PreferredUsername) == 0 && len(ex.PreferredUsernameMap) > 0 {
 		p.PreferredUsername = ex.PreferredUsernameMap
 	}
-	p.Inbox = ex.Inbox
-	p.Outbox = ex.Outbox
-	p.Following = ex.Following
-	p.Followers = ex.Followers
-	p.PublicKey = ex.PublicKey
-	p.Endpoints = ex.Endpoints
-	p.AlsoKnownAs = ex.AlsoKnownAs
-	p.AttributionDomains = ex.AttributionDomains
 
 	if len(ex.Icon) > 0 {
 		item, err := UnmarshalJSON(ex.Icon)
@@ -250,23 +235,19 @@ func (c *Collection) UnmarshalJSON(data []byte) error {
 		return err
 	}
 
-	var extras struct {
-		TotalItems uint           `json:"totalItems,omitempty"`
-		Items      ItemCollection `json:"items,omitempty"`
-	}
+	var extras CollectionFields
 	if err := json.Unmarshal(data, &extras); err != nil {
 		return err
 	}
 
-	c.TotalItems = extras.TotalItems
-	c.Items = extras.Items
+	c.CollectionFields = extras
 
 	return nil
 }
 
 // UnmarshalJSON implements json.Unmarshaler for Endpoints
 func (e *Endpoints) UnmarshalJSON(data []byte) error {
-	var m map[string]json.RawMessage
+	var m map[string]jsontext.Value
 	if err := json.Unmarshal(data, &m); err != nil {
 		return err
 	}
@@ -310,7 +291,7 @@ func (n *NaturalLanguageValues) UnmarshalJSON(data []byte) error {
 // UnmarshalJSON implements json.Unmarshaler for ItemCollection
 func (i *ItemCollection) UnmarshalJSON(data []byte) error {
 	// Try as array first
-	var arr []json.RawMessage
+	var arr []jsontext.Value
 	if err := json.Unmarshal(data, &arr); err == nil {
 		*i = make(ItemCollection, 0, len(arr))
 		for _, raw := range arr {
