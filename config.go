@@ -32,6 +32,7 @@ type config struct {
 	Notifications     *configNotifications     `mapstructure:"notifications"`
 	PrivateMode       *configPrivateMode       `mapstructure:"privateMode"`
 	MediaOptimization *configMediaOptimization `mapstructure:"mediaOptimization"`
+	SocialImages      *configSocialImages      `mapstructure:"socialImages"`
 	IndexNow          *configIndexNow          `mapstructure:"indexNow"`
 	EasterEgg         *configEasterEgg         `mapstructure:"easterEgg"`
 	MapTiles          *configMapTiles          `mapstructure:"mapTiles"`
@@ -405,6 +406,13 @@ type configMediaOptimization struct {
 	Formats         []string `mapstructure:"formats"`
 	Widths          []int    `mapstructure:"widths"`
 	ContentMaxWidth int      `mapstructure:"contentMaxWidth"`
+}
+
+type configSocialImages struct {
+	Enabled         bool   `mapstructure:"enabled"`
+	BackgroundColor string `mapstructure:"backgroundColor"`
+	TextColor       string `mapstructure:"textColor"`
+	AccentColor     string `mapstructure:"accentColor"`
 }
 
 func (a *goBlog) loadConfigFile(file string) error {

@@ -143,6 +143,15 @@ func (a *goBlog) profileImageRouter(r chi.Router) {
 	}
 }
 
+// Social images
+func (a *goBlog) socialImagesRouter(r chi.Router) {
+	if !a.socialImagesEnabled() {
+		return
+	}
+	r.Use(a.privateModeHandler, noIndexHeader)
+	r.Get(socialImageBasePath+"/*", a.serveSocialImage)
+}
+
 // Various other routes
 func (a *goBlog) otherRoutesRouter(r chi.Router) {
 	r.Use(a.privateModeHandler)

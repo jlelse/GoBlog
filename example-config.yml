@@ -228,6 +228,14 @@ mediaOptimization:
   #   - 2000
   # contentMaxWidth: # Maximum content column width in CSS pixels (default: 700). Used for the sizes attribute on responsive images.
 
+# Generated social images (optional)
+# 1200x630 PNG previews when the configured photo parameter (default: images) has no photos.
+socialImages:
+  enabled: false # Enable generated social images
+  # backgroundColor: "#fafaf9" # Background color
+  # textColor: "#1a1a1a" # Title and blog title color
+  # accentColor: "#2563eb" # Divider color
+
 # Block bots using the robots.txt
 robotstxt:
   blockedBots: # List all bots that should be disallowed to crawl the site (default is empty)

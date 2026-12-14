@@ -248,6 +248,9 @@ func (a *goBlog) buildRouter() http.Handler {
 	// Profile image
 	r.Group(a.profileImageRouter)
 
+	// Social images
+	r.Group(a.socialImagesRouter)
+
 	// Other routes
 	r.Route("/-", a.otherRoutesRouter)
 

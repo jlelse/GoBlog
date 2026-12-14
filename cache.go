@@ -176,8 +176,7 @@ func (a *goBlog) serveCachedResponse(w http.ResponseWriter, r *http.Request, ci 
 			header.Set(cacheControl, "public,no-cache")
 		}
 		public, _ := r.Context().Value(publicCacheKey).(bool)
-		if public && ci.code == http.StatusOK &&
-			len(r.Header.Values("Cookie")) == 0 && len(r.Header.Values("Authorization")) == 0 {
+		if public && ci.code == http.StatusOK && canCacheRequestOnCDN(r) {
 			addCDNCacheableHeader(header, header.Get(contentType))
 		}
 	}
@@ -260,6 +259,10 @@ func removeProblematicHeaders(header http.Header) {
 	for _, h := range problematicHeaders {
 		header.Del(h)
 	}
+}
+
+func canCacheRequestOnCDN(r *http.Request) bool {
+	return len(r.Header.Values("Cookie")) == 0 && len(r.Header.Values("Authorization")) == 0
 }
 
 func addCDNCacheableHeader(header http.Header, contentType string) {

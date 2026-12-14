@@ -16,6 +16,7 @@ import (
 	"go.goblog.app/app/pkgs/gpx"
 	"go.goblog.app/app/pkgs/htmlbuilder"
 	"go.goblog.app/app/pkgs/plugintypes"
+	"go.goblog.app/app/pkgs/socialimage"
 )
 
 type summaryTyp string
@@ -418,14 +419,26 @@ func (a *goBlog) renderPostOpenGraphMeta(hb *htmlbuilder.HTMLBuilder, rd *render
 	if p == nil {
 		return
 	}
+	var title string
 	if article {
-		hb.WriteElementOpen("meta", "property", "og:title", "content", a.titleOrFallback(p))
+		title = a.titleOrFallback(p)
+		hb.WriteElementOpen("meta", "property", "og:title", "content", title)
 		if rd.Description != "" {
 			hb.WriteElementOpen("meta", "property", "og:description", "content", rd.Description)
 		}
 	}
 	if images := a.photoLinks(p); len(images) != 0 {
 		hb.WriteElementOpen("meta", "property", "og:image", "content", a.absoluteMediaURL(a.mediaFallbackURL(images[0])))
+	} else if article && a.socialImagesEnabledForPost(p) {
+		imageURL := a.socialImageURL(p, title)
+		hb.WriteElementOpen("meta", "property", "og:image", "content", imageURL)
+		hb.WriteElementOpen("meta", "property", "og:image:width", "content", strconv.Itoa(socialimage.Width))
+		hb.WriteElementOpen("meta", "property", "og:image:height", "content", strconv.Itoa(socialimage.Height))
+		hb.WriteElementOpen("meta", "property", "og:image:type", "content", contenttype.PNG)
+		hb.WriteElementOpen("meta", "property", "og:image:alt", "content", title)
+		hb.WriteElementOpen("meta", "name", "twitter:card", "content", "summary_large_image")
+		hb.WriteElementOpen("meta", "name", "twitter:image", "content", imageURL)
+		hb.WriteElementOpen("meta", "name", "twitter:image:alt", "content", title)
 	}
 	if article {
 		if published := toLocalTime(p.Published); !published.IsZero() {

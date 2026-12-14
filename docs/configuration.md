@@ -32,6 +32,7 @@ For every available option with detailed explanations, see [`example-config.yml`
 | `webmention` | Webmention settings |
 | `notifications` | Ntfy, Telegram, Matrix, and additional Shoutrrr service URLs (`urls`) |
 | `privateMode` | Restrict public access |
+| `socialImages` | Generated palette-PNG Open Graph / Twitter social images |
 | `indexNow` | Search engine notifications |
 | `tts` | Text-to-speech settings |
 | `pathRedirects` | Regex-based redirects |
@@ -54,6 +55,7 @@ Some settings are configured via YAML, others via the Settings UI (`/settings`):
 - Notification channels
 - Media storage (BunnyCDN, FTP)
 - Image optimization (imgproxy)
+- Social image generation and colors
 - Map tiles
 - Path redirects
 - Tor, IndexNow, private mode
