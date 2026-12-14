@@ -121,22 +121,37 @@ func (a *goBlog) serveSitemapBlogArchives(w http.ResponseWriter, r *http.Request
 				LastMod: blogLastMod,
 			})
 			// Values
-			if taxValues, err := a.db.allTaxonomyValues(b, taxonomy.Name); err == nil {
-				for _, tv := range taxValues {
-					sm.Add(&sitemap.URL{
-						Loc: a.getFullAddress(taxPath + "/" + urlize(tv)),
-						LastMod: a.sitemapLastMod(&postsRequestConfig{
-							blogs:         []string{b},
-							taxonomy:      taxonomy,
-							taxonomyValue: tv,
-						}),
-					})
-				}
+			if err := a.addSitemapTaxonomyValues(sm, b, taxonomy.Name, taxPath); err != nil {
+				a.error("Sitemap: Failed to load taxonomy values", "err", err)
 			}
 		}
 	}
 	// Write sitemap
 	a.writeSitemapXML(w, r, sm)
+}
+
+func (a *goBlog) addSitemapTaxonomyValues(sm *sitemap.Sitemap, blog, taxonomy, taxPath string) error {
+	// Keep distinct spellings in the sitemap, but match archive dates case-insensitively.
+	rows, err := a.db.queryPublicTaxonomy(blog, taxonomy, `
+		select distinct value, max(coalesce(nullif(updated, ''), published)) over (partition by lowerx(value))
+		from taxonomy_posts join posts using (path) order by value`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var value string
+		var lm sql.NullString
+		if err := rows.Scan(&value, &lm); err != nil {
+			return err
+		}
+		item := &sitemap.URL{Loc: a.getFullAddress(taxPath + "/" + urlize(value))}
+		if lastMod := toLocalTime(lm.String); !lastMod.IsZero() {
+			item.LastMod = &lastMod
+		}
+		sm.Add(item)
+	}
+	return rows.Err()
 }
 
 // Serve sitemap with all the blog's posts

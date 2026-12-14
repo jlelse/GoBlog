@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -219,6 +220,50 @@ func Test_webmentions(t *testing.T) {
 	mentions = app.getWebmentionsByAddress("https://example.com/täst")
 	assert.Len(t, mentions, 0)
 
+}
+
+func Test_webmentionTargetChange(t *testing.T) {
+	app := &goBlog{cfg: createDefaultTestConfig(t)}
+	require.NoError(t, app.initConfig(false))
+	m := &mention{Source: "https://example.net/post", Target: "https://example.com/old%252Fpost"}
+	require.NoError(t, app.db.insertWebmention(m, webmentionStatusApproved))
+	m.Target = "https://example.com/old%2Fpost"
+	mentions := app.getWebmentionsByAddress(m.Target)
+	require.Len(t, mentions, 1)
+	assert.Equal(t, "https://example.com/old%2fpost", mentions[0].Target)
+	m.NewTarget = "https://example.com/T%C3%84ST"
+	require.NoError(t, app.db.updateWebmention(m, webmentionStatusApproved))
+	assert.Empty(t, app.getWebmentionsByAddress(m.Target))
+	assert.Len(t, app.getWebmentionsByAddress("https://example.com/täst"), 1)
+}
+
+func BenchmarkWebmentionInsert(b *testing.B) {
+	app := &goBlog{cfg: createDefaultTestConfig(b)}
+	require.NoError(b, app.initConfig(false))
+	m := &mention{Target: "https://example.com/T%C3%84ST"}
+	i := 0
+	for b.Loop() {
+		i++
+		m.Source = "https://example.org/" + strconv.Itoa(i)
+		if err := app.db.insertWebmention(m, webmentionStatusApproved); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkWebmentionTarget(b *testing.B) {
+	app := &goBlog{cfg: createDefaultTestConfig(b)}
+	require.NoError(b, app.initConfig(false))
+	_, err := app.db.Exec(`with recursive ids(i) as (
+		select 1 union all select i+1 from ids where i < 5000
+	) insert into webmentions(source, target, target_key, created, status, title, content, author)
+	select 'https://example.org/' || i, 'https://example.com/post/' || i, 'https://example.com/post/' || i, i, 'approved', '', '', '' from ids`)
+	require.NoError(b, err)
+	var mentions []*mention
+	for b.Loop() {
+		mentions = app.getWebmentionsByAddress("https://example.com/Post/42")
+	}
+	require.Len(b, mentions, 1)
 }
 
 func Test_webmentionURLSanitization(t *testing.T) {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/xml"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -286,6 +288,13 @@ func Test_sitemapArchivesLastMod(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	for _, p := range []*post{
+		{Path: "/older", Status: statusPublished, Published: "2020-01-01T10:00:00Z", Parameters: map[string][]string{"tags": {"test", "Other"}}},
+		{Path: "/draft", Status: statusDraft, Published: "2024-01-01T10:00:00Z", Parameters: map[string][]string{"tags": {"Test", "Hidden"}}},
+	} {
+		require.NoError(t, app.createPost(p))
+	}
+
 	client := newHandlerClient(app.d)
 
 	var resString string
@@ -309,7 +318,16 @@ func Test_sitemapArchivesLastMod(t *testing.T) {
 	urlsByLoc := map[string]string{}
 	for _, u := range parsed.URLs {
 		urlsByLoc[u.Loc] = u.LastMod
+		if u.Loc == "http://localhost:8080/tags/test" {
+			got, err := time.Parse(time.RFC3339, u.LastMod)
+			require.NoError(t, err)
+			assert.True(t, got.Equal(toLocalTime("2023-05-20T12:00:00Z")))
+		}
 	}
+	assert.NotContains(t, urlsByLoc, "http://localhost:8080/tags/hidden")
+	other, err := time.Parse(time.RFC3339, urlsByLoc["http://localhost:8080/tags/other"])
+	require.NoError(t, err)
+	assert.True(t, other.Equal(toLocalTime("2020-01-01T10:00:00Z")))
 
 	// Section, taxonomy value, taxonomy index, and date archives should all
 	// carry the latest timestamp from the post.
@@ -326,6 +344,26 @@ func Test_sitemapArchivesLastMod(t *testing.T) {
 		assert.NoError(t, err, "invalid lastmod for %s: %q", loc, lm)
 		assert.True(t, got.Equal(expectedTime), "expected %s lastmod=%s, got %s", loc, expectedTime, got)
 	}
+}
+
+func BenchmarkArchiveSitemap(b *testing.B) {
+	app := &goBlog{cfg: createDefaultTestConfig(b)}
+	require.NoError(b, app.initConfig(false))
+	_, err := app.db.Exec(`with recursive ids(i) as (
+		select 1 union all select i+1 from ids where i < 1000
+	) insert into posts(path, blog, section, status, visibility, published, content)
+	select '/post/' || i, ?, 'posts', 'published', 'public', '2020-10-15T10:00:00Z', 'post' from ids`, app.cfg.DefaultBlog)
+	require.NoError(b, err)
+	_, err = app.db.Exec(`insert into post_parameters(path, parameter, value)
+		select path, 'tags', 'tag' || (rowid % 100) from posts`)
+	require.NoError(b, err)
+	req := httptest.NewRequestWithContext(b.Context(), "GET", sitemapBlogArchivesPath, nil)
+	var rec *httptest.ResponseRecorder
+	for b.Loop() {
+		rec = httptest.NewRecorder()
+		app.serveSitemapBlogArchives(rec, req)
+	}
+	require.Equal(b, 100, strings.Count(rec.Body.String(), "/tags/tag"), rec.Body.String())
 }
 
 func Test_sitemapPostsLastMod(t *testing.T) {

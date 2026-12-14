@@ -6,27 +6,46 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/klauspost/compress/gzip"
 	"github.com/klauspost/compress/zstd"
+)
+
+// Keep one encoder per format across garbage collections. Concurrent calls
+// can still borrow additional encoders from the streaming writer pools.
+var (
+	idleZstd atomic.Pointer[zstd.Encoder]
+	idleGzip atomic.Pointer[gzip.Writer]
 )
 
 // Encode compresses body with the given content coding. Handlers can store the
 // result next to the plain body and write it when Encoding reports a match.
 func Encode(encoding string, body []byte) ([]byte, error) {
 	if encoding == "zstd" {
-		zw := zstdWriterPool.Get().(*zstd.Encoder)
-		defer zstdWriterPool.Put(zw)
-		return zw.EncodeAll(body, nil), nil
+		zw := idleZstd.Swap(nil)
+		if zw == nil {
+			zw = zstdWriterPool.Get().(*zstd.Encoder)
+		}
+		encoded := zw.EncodeAll(body, nil)
+		if !idleZstd.CompareAndSwap(nil, zw) {
+			zstdWriterPool.Put(zw)
+		}
+		return encoded, nil
 	}
 	var buf bytes.Buffer
 	buf.Grow(len(body) / 2)
-	gw := gzipWriterPool.Get().(*gzip.Writer)
+	gw := idleGzip.Swap(nil)
+	if gw == nil {
+		gw = gzipWriterPool.Get().(*gzip.Writer)
+	}
 	gw.Reset(&buf)
 	_, err := gw.Write(body)
 	closeErr := gw.Close()
 	gw.Reset(io.Discard)
-	gzipWriterPool.Put(gw)
+	if !idleGzip.CompareAndSwap(nil, gw) {
+		gzipWriterPool.Put(gw)
+	}
 	if err != nil {
 		return nil, err
 	}

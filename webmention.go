@@ -119,11 +119,11 @@ func (db *database) webmentionExists(m *mention) bool {
 			from webmentions
 			where
 				lowerunescaped(source) in (lowerunescaped(@source), lowerunescaped(@newsource))
-				and lowerunescaped(target) in (lowerunescaped(@target), lowerunescaped(@newtarget))
+				and target_key in (@target, @newtarget)
 		)
 		`,
 		sql.Named("source", m.Source), sql.Named("newsource", cmp.Or(m.NewSource, m.Source)),
-		sql.Named("target", m.Target), sql.Named("newtarget", cmp.Or(m.NewTarget, m.Target)),
+		sql.Named("target", lowerUnescapedPath(m.Target)), sql.Named("newtarget", lowerUnescapedPath(cmp.Or(m.NewTarget, m.Target))),
 	)
 	if err != nil {
 		return false
@@ -142,50 +142,51 @@ func (a *goBlog) createWebmention(source, target string) (err error) {
 	})
 }
 
+func webmentionTarget(raw string) (target, key string) {
+	target = lowerUnescapedPath(raw)
+	// Match the migration's lowerunescaped(target) even for nested escapes like %252F.
+	return target, lowerUnescapedPath(target)
+}
+
 func (db *database) insertWebmention(m *mention, status webmentionStatus) error {
+	target, key := webmentionTarget(m.Target)
 	_, err := db.Exec(
 		`
-		insert into webmentions (source, target, url, created, status, title, content, author) 
-		values (@source, lowerunescaped(@target), @url, @created, @status, @title, @content, @author)
+		insert into webmentions (source, target, target_key, url, created, status, title, content, author)
+		values (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`,
-		sql.Named("source", m.Source),
-		sql.Named("target", m.Target),
-		sql.Named("url", m.URL),
-		sql.Named("created", m.Created),
-		sql.Named("status", status),
-		sql.Named("title", m.Title),
-		sql.Named("content", m.Content),
-		sql.Named("author", m.Author),
+		m.Source, target, key, m.URL, m.Created, status, m.Title, m.Content, m.Author,
 	)
 	return err
 }
 
 func (db *database) updateWebmention(m *mention, newStatus webmentionStatus) error {
+	newTarget, key := webmentionTarget(cmp.Or(m.NewTarget, m.Target))
 	_, err := db.Exec(`
 			update webmentions
 			set 
 				source = @newsource,
-				target = lowerunescaped(@newtarget),
+				target = @newtarget,
+				target_key = @targetKey,
 				url = @url,
 				status = @status,
 				title = @title,
 				content = @content,
 				author = @author
 			where
-				lowerunescaped(source) in (lowerunescaped(@source), lowerunescaped(@newsource2))
-				and lowerunescaped(target) in (lowerunescaped(@target), lowerunescaped(@newtarget2))
+				lowerunescaped(source) in (lowerunescaped(@source), lowerunescaped(@newsource))
+				and target_key in (@target, @newtarget)
 			`,
 		sql.Named("newsource", cmp.Or(m.NewSource, m.Source)),
-		sql.Named("newtarget", cmp.Or(m.NewTarget, m.Target)),
+		sql.Named("newtarget", newTarget),
+		sql.Named("targetKey", key),
 		sql.Named("url", m.URL),
 		sql.Named("status", newStatus),
 		sql.Named("title", m.Title),
 		sql.Named("content", m.Content),
 		sql.Named("author", m.Author),
 		sql.Named("source", m.Source),
-		sql.Named("newsource2", cmp.Or(m.NewSource, m.Source)),
-		sql.Named("target", m.Target),
-		sql.Named("newtarget2", cmp.Or(m.NewTarget, m.Target)),
+		sql.Named("target", lowerUnescapedPath(m.Target)),
 	)
 	return err
 }
@@ -202,11 +203,11 @@ func (db *database) deleteWebmentionUUrl(uURL string) error {
 
 func (db *database) deleteWebmention(m *mention) error {
 	_, err := db.Exec(
-		"delete from webmentions where lowerunescaped(source) in (lowerunescaped(@source), lowerunescaped(@newsource)) and lowerunescaped(target) in (lowerunescaped(@target), lowerunescaped(@newtarget))",
+		"delete from webmentions where lowerunescaped(source) in (lowerunescaped(@source), lowerunescaped(@newsource)) and target_key in (@target, @newtarget)",
 		sql.Named("source", m.Source),
 		sql.Named("newsource", cmp.Or(m.NewSource, m.Source)),
-		sql.Named("target", m.Target),
-		sql.Named("newtarget", cmp.Or(m.NewTarget, m.Target)),
+		sql.Named("target", lowerUnescapedPath(m.Target)),
+		sql.Named("newtarget", lowerUnescapedPath(cmp.Or(m.NewTarget, m.Target))),
 	)
 	return err
 }
@@ -248,8 +249,8 @@ func buildWebmentionsQuery(config *webmentionsRequestConfig) (query string, args
 	if config != nil {
 		queryBuilder.WriteString("where 1")
 		if config.target != "" {
-			queryBuilder.WriteString(" and lowerunescaped(target) = lowerunescaped(@target)")
-			args = append(args, sql.Named("target", config.target))
+			queryBuilder.WriteString(" and target_key = @target")
+			args = append(args, sql.Named("target", lowerUnescapedPath(config.target)))
 		}
 		if config.status != "" {
 			queryBuilder.WriteString(" and status = @status")

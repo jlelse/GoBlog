@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,6 +13,27 @@ import (
 	"github.com/klauspost/compress/gzip"
 	"github.com/klauspost/compress/zstd"
 )
+
+func BenchmarkEncodeCacheEntry(b *testing.B) {
+	body := bytes.Repeat([]byte("<p>A post with a <a href=\"/\">link</a></p>\n"), 500)
+	for _, mode := range []string{"warm", "afterGC"} {
+		b.Run(mode, func(b *testing.B) {
+			for b.Loop() {
+				if mode == "afterGC" {
+					b.StopTimer()
+					runtime.GC()
+					runtime.GC()
+					b.StartTimer()
+				}
+				for _, encoding := range []string{"gzip", "zstd"} {
+					if _, err := Encode(encoding, body); err != nil {
+						b.Fatal(err)
+					}
+				}
+			}
+		})
+	}
+}
 
 func TestCompressMiddleware(t *testing.T) {
 	tests := []struct {
@@ -93,6 +115,25 @@ func TestCompressMiddleware(t *testing.T) {
 				}
 			} else if contentEncoding != "" {
 				t.Errorf("Content-Encoding header should not be set for non-compressible content")
+			}
+		})
+	}
+}
+
+func TestConcurrentEncode(t *testing.T) {
+	for i := range 8 {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			t.Parallel()
+			body := bytes.Repeat([]byte(t.Name()), 1000)
+			for _, enc := range []string{"gzip", "zstd"} {
+				encoded, err := Encode(enc, body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := decompressBody(encoded, enc)
+				if err != nil || !bytes.Equal(got, body) {
+					t.Fatalf("%s: invalid encoded response: %v", enc, err)
+				}
 			}
 		})
 	}
