@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/samber/lo"
+	"go.goblog.app/app/pkgs/builderpool"
 )
 
 func settingNameWithBlog(blog, name string) string {
@@ -29,6 +32,7 @@ const (
 	blogTitleSetting                    = "blogtitle"
 	blogDescriptionSetting              = "blogdescription"
 	blogLongDescriptionSetting          = "bloglongdescription"
+	menusMigratedSetting                = "menus_migrated"
 	reactionsEnabledSetting             = "reactionsenabled"
 	reactionsSetting                    = "reactions"
 	webmentionDisableSendingSetting     = "webmentiondisablesending"
@@ -99,6 +103,101 @@ func (a *goBlog) setApMovedTo(blog, target string) error {
 // deleteApMovedTo removes the movedTo setting for a blog's ActivityPub account
 func (a *goBlog) deleteApMovedTo(blog string) error {
 	return a.deleteSettingValue(settingNameWithBlog(blog, apMovedToSetting))
+}
+
+func (a *goBlog) loadMenus(blog string, bc *configBlog) error {
+	key := settingNameWithBlog(blog, menusMigratedSetting)
+	migrated, err := a.getBooleanSettingValue(key, false)
+	if err != nil {
+		return err
+	}
+	if !migrated {
+		query := builderpool.Get()
+		defer builderpool.Put(query)
+		query.WriteString("insert into settings (name, value) values (?, '1');")
+		args := []any{key}
+		for _, name := range menuNames {
+			if menu := bc.Menus[name]; menu != nil {
+				diffMenuSQL(query, &args, blog, name, nil, menu.Items)
+			}
+		}
+		if err := a.db.execTransaction(context.Background(), query.String(), args...); err != nil {
+			return err
+		}
+	}
+	rows, err := a.db.Query("select menu, title, link from menuitems where blog = ? order by menu, position", blog)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	menus := map[string]*configMenu{}
+	for rows.Next() {
+		var name string
+		item := &configMenuItem{}
+		if err := rows.Scan(&name, &item.Title, &item.Link); err != nil {
+			return err
+		}
+		if menus[name] == nil {
+			menus[name] = &configMenu{}
+		}
+		menus[name].Items = append(menus[name].Items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, menu := range menus {
+		a.prepareMenu(menu)
+	}
+	bc.Menus = nil
+	bc.activeMenus.Store(&menus)
+	return nil
+}
+
+func (a *goBlog) saveMenu(ctx context.Context, blog, name string, previous *configMenu, items []*configMenuItem) (bool, error) {
+	query := builderpool.Get()
+	defer builderpool.Put(query)
+	var args []any
+	var old []*configMenuItem
+	if previous != nil {
+		old = previous.Items
+	}
+	diffMenuSQL(query, &args, blog, name, old, items)
+	if query.Len() == 0 {
+		return false, nil
+	}
+	if err := a.db.execTransaction(ctx, query.String(), args...); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func diffMenuSQL(query *strings.Builder, args *[]any, blog, name string, old, items []*configMenuItem) {
+	position := 0
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		if position >= len(old) {
+			query.WriteString("insert into menuitems (blog, menu, position, title, link) values (?, ?, ?, ?, ?);")
+			*args = append(*args, blog, name, position, item.Title, item.Link)
+		} else if *old[position] != *item {
+			query.WriteString("update menuitems set title = ?, link = ? where blog = ? and menu = ? and position = ?;")
+			*args = append(*args, item.Title, item.Link, blog, name, position)
+		}
+		position++
+	}
+	if position < len(old) {
+		query.WriteString("delete from menuitems where blog = ? and menu = ? and position >= ?;")
+		*args = append(*args, blog, name, position)
+	}
+}
+
+// Published menu snapshots are immutable.
+func (bc *configBlog) menus() map[string]*configMenu {
+	if menus := bc.activeMenus.Load(); menus != nil {
+		return *menus
+	}
+	return nil
 }
 
 func (a *goBlog) loadSections() error {

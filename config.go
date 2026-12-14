@@ -120,9 +120,12 @@ type configBlog struct {
 	addLikeContext        bool
 	reactionsEnabled      atomic.Bool
 	allowedReactions      atomic.Pointer[reactionOptions]
+	activeMenus           atomic.Pointer[map[string]*configMenu]
+	menusMu               sync.Mutex
 	// Original config values (for deprecation detection)
 	configTitle       string
 	configDescription string
+	configMenus       bool
 	// Editor state WebSockets
 	esws sync.Map
 	esm  sync.Mutex
@@ -145,6 +148,7 @@ type configTaxonomy struct {
 
 type configMenu struct {
 	Items []*configMenuItem `mapstructure:"items"`
+	links []configMenuItem
 }
 
 type configMenuItem struct {
@@ -614,6 +618,10 @@ func (a *goBlog) initConfig(logging bool) error {
 		// Save original config values for deprecation detection, then load/migrate blog title and description
 		bc.configTitle = bc.Title
 		bc.configDescription = bc.Description
+		bc.configMenus = bc.Menus != nil
+		if err = a.loadMenus(blog, bc); err != nil {
+			return err
+		}
 		// Blog title
 		if err = a.migrateStringSetting(settingNameWithBlog(blog, blogTitleSetting), &bc.Title); err != nil {
 			return err

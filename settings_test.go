@@ -113,6 +113,112 @@ func Test_booleanSettingHandlers(t *testing.T) {
 	require.True(t, bc.hideOldContentWarning)
 }
 
+func TestSettingsMenus(t *testing.T) {
+	cfg := createDefaultTestConfig(t)
+	cfg.DefaultBlog = "en"
+	cfg.Blogs = map[string]*configBlog{"en": createDefaultBlog(), "de": createDefaultBlog()}
+	bc := cfg.Blogs["en"]
+	bc.Path = "/blog"
+	bc.Menus = map[string]*configMenu{
+		"main": {Items: []*configMenuItem{{Title: "Home", Link: "/"}, {Title: "Posts", Link: "/posts"}}},
+		"more": {Items: []*configMenuItem{{Title: "Other", Link: "https://example.org"}}},
+	}
+	app := &goBlog{cfg: cfg}
+	require.NoError(t, app.initConfig(false))
+	require.NoError(t, app.initTemplateStrings())
+	router := chi.NewRouter()
+	router.Route("/blog/settings", app.blogSettingsRouter(bc))
+	req := httptest.NewRequest(http.MethodGet, "/blog/settings", nil)
+	setLoggedIn(req, true)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	doc, err := goquery.NewDocumentFromReader(rec.Body)
+	require.NoError(t, err)
+	forms := doc.Find(`form[action="/blog/settings/menu"]`)
+	require.Equal(t, 2, forms.Length())
+	require.Equal(t, "Posts", forms.First().Find(`input[name="title"]`).Eq(1).AttrOr("value", ""))
+
+	post := func(name, action string, titles, links []string, status int) {
+		t.Helper()
+		form := url.Values{"menu": {name}, "action": {action}, "title": titles, "link": links}
+		req := httptest.NewRequest(http.MethodPost, "/blog/settings/menu", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "text/plain")
+		setLoggedIn(req, true)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, status, rec.Code, rec.Body.String())
+	}
+	post("more", "", []string{"Other"}, []string{"/other"}, http.StatusBadRequest)
+	post("main", "up:1", []string{"Home", "News", ""}, []string{"/", "/news", ""}, http.StatusFound)
+	require.Equal(t, &configMenuItem{Title: "News", Link: "/news"}, bc.menus()["main"].Items[0])
+	post("footer", "", []string{"Legal"}, []string{"https://example.org/legal"}, http.StatusFound)
+	post("footer", "", []string{"Missing link"}, []string{""}, http.StatusBadRequest)
+	require.Equal(t, "Legal", bc.menus()["footer"].Items[0].Title)
+	initial := bc.menus()["footer"]
+	post("footer", "", []string{"Legal", ""}, []string{"https://example.org/legal", ""}, http.StatusFound)
+	require.Same(t, initial, bc.menus()["footer"])
+
+	reload := func(blog string) map[string]*configMenu {
+		t.Helper()
+		fresh := &configBlog{Menus: map[string]*configMenu{"main": {Items: []*configMenuItem{{Title: "Ignored", Link: "/old"}}}}}
+		require.NoError(t, app.loadMenus(blog, fresh))
+		return fresh.menus()
+	}
+	require.Equal(t, bc.menus(), reload("en"))
+	require.Empty(t, reload("de"))
+	post("main", "down:1", []string{"News", "Home", ""}, []string{"/news", "/", ""}, http.StatusBadRequest)
+	post("main", "down:0", []string{"News", "Home", ""}, []string{"/news", "/", ""}, http.StatusFound)
+	require.Equal(t, "Home", reload("en")["main"].Items[0].Title)
+	post("main", "delete:1", []string{"Home", "News", ""}, []string{"/", "/news", ""}, http.StatusFound)
+	post("main", "delete:0", []string{"Home", ""}, []string{"/", ""}, http.StatusFound)
+	require.NotContains(t, reload("en"), "main")
+	require.NotContains(t, reload("en"), "more")
+	require.Contains(t, reload("en"), "footer")
+
+	_, err = app.db.Exec(`create trigger prevent_menu_replacement before delete on menuitems
+		begin select raise(abort, 'unexpected delete'); end;
+		create trigger fail_menu_insert before insert on menuitems
+		when new.position = 1 begin select raise(abort, 'insert failed'); end`)
+	require.NoError(t, err)
+	post("footer", "", []string{"Privacy", ""}, []string{"xmpp:privacy@example.org", ""}, http.StatusFound)
+	require.Equal(t, "xmpp:privacy@example.org", reload("en")["footer"].links[0].Link)
+	require.Equal(t, "Privacy", reload("en")["footer"].Items[0].Title)
+	post("footer", "", []string{"Changed", "Contact"}, []string{"/changed", "/contact"}, http.StatusInternalServerError)
+	require.Equal(t, "Privacy", bc.menus()["footer"].Items[0].Title)
+	require.Equal(t, bc.menus(), reload("en"))
+}
+
+func TestMenuSnapshots(t *testing.T) {
+	app := &goBlog{cfg: createDefaultTestConfig(t)}
+	require.NoError(t, app.initConfig(false))
+	blog := app.cfg.DefaultBlog
+	bc := app.cfg.Blogs[blog]
+	update := func(title string) {
+		t.Helper()
+		_, err := app.updateMenu(t.Context(), blog, bc, "main", []*configMenuItem{{Title: title, Link: "/"}})
+		require.NoError(t, err)
+	}
+	update("First")
+	original := bc.menus()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 1000 {
+			menu := bc.menus()["main"]
+			if len(menu.links) != 1 || menu.links[0].Title != menu.Items[0].Title {
+				t.Error("partially published menu")
+				return
+			}
+		}
+	}()
+	update("Second")
+	<-done
+	require.Equal(t, "First", original["main"].links[0].Title)
+	require.Equal(t, "Second", bc.menus()["main"].links[0].Title)
+}
+
 func Test_settingsUpdateBlog(t *testing.T) {
 	app := &goBlog{
 		cfg: createDefaultTestConfig(t),

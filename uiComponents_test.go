@@ -44,14 +44,16 @@ func Test_renderShareButton(t *testing.T) {
 func Test_renderMenus(t *testing.T) {
 	cfg := createDefaultTestConfig(t)
 	app := &goBlog{cfg: cfg}
-	require.NoError(t, app.initConfig(false))
-	require.NoError(t, app.initTemplateStrings())
-	blog := cfg.Blogs[cfg.DefaultBlog]
+	blog := createDefaultBlog()
+	cfg.Blogs = map[string]*configBlog{"default": blog}
 	blog.Menus = map[string]*configMenu{"main": {Items: []*configMenuItem{
 		{Title: "Subscribe", Link: "/feeds"},
 		{Title: "Mehr auf Deutsch 🇩🇪", Link: "/de"},
+		{Title: "Location", Link: "geo:52.52,13.405"},
 	}}}
 	blog.Menus["footer"] = &configMenu{Items: []*configMenuItem{{Title: "Privacy policy", Link: "/privacy"}}}
+	require.NoError(t, app.initConfig(false))
+	require.NoError(t, app.initTemplateStrings())
 
 	render := func(loggedIn bool) *goquery.Selection {
 		req := httptest.NewRequest("GET", "/", nil)
@@ -69,7 +71,8 @@ func Test_renderMenus(t *testing.T) {
 	require.Equal(t, "Privacy policy", footer.Find("a[href='/privacy']").Text())
 	bar := page.Find("header .menu-bar")
 	require.Equal(t, 1, bar.Length())
-	require.Equal(t, 2, bar.Find("a").Length())
+	require.Equal(t, 3, bar.Find("a").Length())
+	require.Equal(t, "Location", bar.Find("a[href='geo:52.52,13.405']").Text())
 	require.Equal(t, "Subscribe", bar.Find("a[href='/feeds']").Text())
 	require.Equal(t, "Mehr auf Deutsch 🇩🇪", bar.Find("a[href='/de']").Text())
 
@@ -79,7 +82,10 @@ func Test_renderMenus(t *testing.T) {
 	require.Equal(t, "User menu", bar.Find("nav").Last().AttrOr("aria-label", ""))
 	require.Equal(t, "/logout", bar.Find("a").Last().AttrOr("href", ""))
 
-	blog.Menus = nil
+	for _, name := range menuNames {
+		_, err := app.updateMenu(t.Context(), cfg.DefaultBlog, blog, name, nil)
+		require.NoError(t, err)
+	}
 	require.Empty(t, render(false).Find(".menu-bar").Nodes)
 	require.Equal(t, "User menu", render(true).Find("header nav:only-child").AttrOr("aria-label", ""))
 }

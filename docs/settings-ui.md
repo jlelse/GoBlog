@@ -16,6 +16,12 @@ An additional, more extensive blog description. When set, it is used as the `<me
 
 GoBlog automatically serves an [`llms.txt`](https://llmstxt.org) file at `/llms.txt` describing each configured blog. It uses the blog title, language, and (long) description and includes links to the blog, its sitemap, enabled features (photos, search, statistics, blogroll, geo map, contact, ...), sections, taxonomies with their values, and the configured menus. Blogs without a subpath are listed first, followed by subpath blogs.
 
+### Menus
+
+Open **Settings → Menus** for the blog you want to edit. The main menu appears in the header and the footer menu at the bottom of the page. Enter a title and a site-relative link (e.g., `/posts`) or an absolute URL under **New menu item**, then select **Update**. Edit existing links directly, use the arrows to reorder them, or select **Delete** to remove a link. Each action saves the whole menu. Removing the last link hides the menu.
+
+On the first start after upgrading, GoBlog imports each blog's `menus.main` and `menus.footer` from YAML, preserving link order. You can then remove `menus` from the configuration file. Later starts use only the database, even if the blog started with no menus or you deleted all links.
+
 ### Sections
 
 Manage post sections (e.g., "posts", "notes", "photos"). Each section can have:

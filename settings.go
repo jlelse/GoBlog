@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/pquerna/otp/totp"
@@ -188,6 +192,93 @@ func (a *goBlog) settingsUpdateReactions(w http.ResponseWriter, r *http.Request)
 	}
 	a.purgeCache()
 	http.Redirect(w, r, bc.getRelativePath(settingsPath), http.StatusFound)
+}
+
+const settingsUpdateMenuPath = "/menu"
+
+var menuNames = []string{"main", "footer"}
+
+func (a *goBlog) prepareMenu(menu *configMenu) {
+	menu.links = make([]configMenuItem, len(menu.Items))
+	for i, item := range menu.Items {
+		menu.links[i] = configMenuItem{Title: a.renderMdTitle(item.Title), Link: item.Link}
+	}
+}
+
+func (a *goBlog) settingsUpdateMenu(w http.ResponseWriter, r *http.Request) {
+	blog, bc := a.getBlog(r)
+	if err := r.ParseForm(); err != nil {
+		a.serveError(w, r, "Invalid form", http.StatusBadRequest)
+		return
+	}
+	form := r.PostForm
+	name := strings.TrimSpace(form.Get("menu"))
+	titles, links := form["title"], form["link"]
+	if !slices.Contains(menuNames, name) || len(titles) == 0 || len(titles) != len(links) {
+		a.serveError(w, r, "Invalid menu", http.StatusBadRequest)
+		return
+	}
+	items := make([]*configMenuItem, 0, len(titles))
+	for i := range titles {
+		title, link := strings.TrimSpace(titles[i]), strings.TrimSpace(links[i])
+		if i == len(titles)-1 && title == "" && link == "" {
+			break
+		}
+		items = append(items, &configMenuItem{Title: title, Link: link})
+	}
+	if action := form.Get("action"); action != "" {
+		op, index, _ := strings.Cut(action, ":")
+		i, err := strconv.Atoi(index)
+		if err != nil || i < 0 || i >= len(items) {
+			a.serveError(w, r, "Invalid menu item", http.StatusBadRequest)
+			return
+		}
+		switch {
+		case op == "delete":
+			items = slices.Delete(items, i, i+1)
+		case op == "up" && i > 0:
+			items[i-1], items[i] = items[i], items[i-1]
+		case op == "down" && i+1 < len(items):
+			items[i+1], items[i] = items[i], items[i+1]
+		default:
+			a.serveError(w, r, "Invalid menu action", http.StatusBadRequest)
+			return
+		}
+	}
+	for _, item := range items {
+		if item.Title == "" || item.Link == "" || strings.ContainsAny(item.Title, "\r\n") {
+			a.serveError(w, r, "Invalid menu title or link", http.StatusBadRequest)
+			return
+		}
+	}
+	changed, err := a.updateMenu(r.Context(), blog, bc, name, items)
+	if err != nil {
+		a.serveError(w, r, "Failed to save menu", http.StatusInternalServerError)
+		return
+	}
+	if changed {
+		a.purgeCache()
+	}
+	http.Redirect(w, r, bc.getRelativePath(settingsPath)+"#menu-"+name, http.StatusFound)
+}
+
+func (a *goBlog) updateMenu(ctx context.Context, blog string, bc *configBlog, name string, items []*configMenuItem) (bool, error) {
+	bc.menusMu.Lock()
+	defer bc.menusMu.Unlock()
+	current := bc.menus()
+	changed, err := a.saveMenu(ctx, blog, name, current[name], items)
+	if err != nil || !changed {
+		return false, err
+	}
+	menus := maps.Clone(current)
+	if len(items) == 0 {
+		delete(menus, name)
+	} else {
+		menus[name] = &configMenu{Items: items}
+		a.prepareMenu(menus[name])
+	}
+	bc.activeMenus.Store(&menus)
+	return true, nil
 }
 
 const settingsDeleteSectionPath = "/deletesection"

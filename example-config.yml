@@ -262,22 +262,8 @@ blogs:
       - name: tags # Code of taxonomy (used via post parameters)
         title: Tags # Name
         description: "**Tags** on this blog" # Description
-    # Menus
-    menus:
-      # Main menu
-      main:
-        items:
-          - title: Home # Title
-            link: / # Site-relative or absolute links
-          - title: Posts
-            link: /posts
-          - title: Contact
-            link: https://example.com/contact
-      # Footer menu
-      footer:
-        items:
-          - title: Imprint & Privacy Policy
-            link: https://example.com/legal
+    # Configure main and footer menus in Settings → Menus.
+    # The deprecated menus block is imported only on the first start for this blog.
     # Index page which shows all posts with photos
     photos:
       enabled: true # Enable

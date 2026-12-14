@@ -532,6 +532,7 @@ func (a *goBlog) blogSettingsRouter(_ *configBlog) func(r chi.Router) {
 		r.With(bodylimit.BodyLimit(bodylimit.MB)).Post(settingsWebmentionBlocklistRemovePath, a.settingsWebmentionBlocklistRemove)
 		r.With(bodylimit.BodyLimit(bodylimit.MB)).Post(settingsUpdateUserPath, a.settingsUpdateUser)
 		r.With(bodylimit.BodyLimit(bodylimit.MB)).Post(settingsUpdateBlogPath, a.settingsUpdateBlog)
+		r.With(bodylimit.BodyLimit(bodylimit.MB)).Post(settingsUpdateMenuPath, a.settingsUpdateMenu)
 		r.With(bodylimit.BodyLimit(30*bodylimit.MB)).Post(settingsUpdateProfileImagePath, a.serveUpdateProfileImage)
 		r.With(bodylimit.BodyLimit(bodylimit.MB)).Post(settingsDeleteProfileImagePath, a.serveDeleteProfileImage)
 		r.With(bodylimit.BodyLimit(bodylimit.MB)).Post(settingsDeletePasskeyPath, a.settingsDeletePasskey)

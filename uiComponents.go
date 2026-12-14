@@ -920,6 +920,48 @@ func (a *goBlog) renderBlogSettings(hb *htmlbuilder.HTMLBuilder, rd *renderData,
 	hb.WriteElementClose("form")
 }
 
+func (a *goBlog) renderMenuSettings(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
+	text := func(key string) string { return a.ts.GetTemplateStringVariant(rd.Blog.Lang, key) }
+	hb.WriteTextElement("h2", text("menus"), "id", "menus")
+	if rd.Blog.configMenus {
+		hb.WriteElementOpen("p")
+		hb.WriteTextElement("b", text("deprecatedmenusconfigwarning"))
+		hb.WriteElementClose("p")
+	}
+	menus := rd.Blog.menus()
+	for _, name := range menuNames {
+		hb.WriteElementOpen("details")
+		hb.WriteTextElement("summary", text(name+"menu"))
+		hb.WriteElementOpen("form", "id", "menu-"+name, "class", "fw p", "method", "post", "action", rd.Blog.getRelativePath(settingsPath+settingsUpdateMenuPath))
+		hb.WriteElementOpen("input", "type", "hidden", "name", "menu", "value", name)
+		fields := func(title, link string) {
+			hb.WriteElementOpen("input", "type", "text", "name", "title", "value", title, "placeholder", text("sectiontitle"), "aria-label", text("sectiontitle"))
+			hb.WriteElementOpen("input", "type", "text", "name", "link", "value", link, "placeholder", text("editorlink"), "aria-label", text("editorlink"))
+		}
+		if menu := menus[name]; menu != nil {
+			hb.WriteElementOpen("input", "type", "submit", "value", text("update"))
+			for i, item := range menu.Items {
+				hb.WriteElementOpen("div", "class", "p")
+				fields(item.Title, item.Link)
+				index := strconv.Itoa(i)
+				if i > 0 {
+					hb.WriteTextElement("button", "↑", "type", "submit", "name", "action", "value", "up:"+index, "aria-label", text("menuup"))
+				}
+				if i+1 < len(menu.Items) {
+					hb.WriteTextElement("button", "↓", "type", "submit", "name", "action", "value", "down:"+index, "aria-label", text("menudown"))
+				}
+				hb.WriteTextElement("button", text("delete"), "type", "submit", "name", "action", "value", "delete:"+index,
+					"class", "confirm", "data-confirmmessage", text("confirmdelete"))
+				hb.WriteElementClose("div")
+			}
+		}
+		hb.WriteTextElement("h3", text("menunew"))
+		fields("", "")
+		hb.WriteElementOpen("input", "type", "submit", "value", text("update"))
+		hb.WriteElementsClose("form", "details")
+	}
+}
+
 func (a *goBlog) renderUserSettings(hb *htmlbuilder.HTMLBuilder, rd *renderData, srd *settingsRenderData) {
 	hb.WriteTextElement("h2", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "user"))
 
@@ -1143,8 +1185,8 @@ func renderMenuLink(hb *htmlbuilder.HTMLBuilder, href, title string) {
 }
 
 func (a *goBlog) renderMenuLinks(hb *htmlbuilder.HTMLBuilder, menu *configMenu) {
-	for _, item := range menu.Items {
-		renderMenuLink(hb, item.Link, a.renderMdTitle(item.Title))
+	for _, item := range menu.links {
+		renderMenuLink(hb, item.Link, item.Title)
 	}
 }
 
@@ -1157,7 +1199,7 @@ func (a *goBlog) renderFooter(origHb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	// Render footer
 	hb.WriteElementOpen("footer")
 	// Footer menu
-	if fm := rd.Blog.Menus["footer"]; fm != nil && len(fm.Items) > 0 {
+	if fm := rd.Blog.menus()["footer"]; fm != nil && len(fm.links) > 0 {
 		hb.WriteElementOpen("nav", "class", "menu-bar", "aria-label", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "footermenu"))
 		a.renderMenuLinks(hb, fm)
 		hb.WriteElementClose("nav")

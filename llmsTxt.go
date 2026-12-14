@@ -94,12 +94,16 @@ func (a *goBlog) generateLlmsTxt(w http.ResponseWriter) {
 			fmt.Fprint(w, "\n")
 		}
 		// Menus
-		menuNames := lo.Keys(bc.Menus)
+		menus := bc.menus()
+		menuNames := lo.Keys(menus)
 		sort.Strings(menuNames)
 		for _, menuName := range menuNames {
+			if len(menus[menuName].links) == 0 {
+				continue
+			}
 			fmt.Fprintf(w, "## %s\n\n", menuName)
-			for _, item := range bc.Menus[menuName].Items {
-				fmt.Fprintf(w, "- [%s](%s)\n", a.renderMdTitle(item.Title), item.Link)
+			for _, item := range menus[menuName].links {
+				fmt.Fprintf(w, "- [%s](%s)\n", item.Title, item.Link)
 			}
 			fmt.Fprint(w, "\n")
 		}

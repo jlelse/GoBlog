@@ -38,13 +38,8 @@ func Test_llmsTxt(t *testing.T) {
 	section := app.cfg.Blogs["default"].Sections["posts"]
 	section.Description = "Posts, **partially with markdown** *formatting*."
 
-	app.cfg.Blogs["default"].Menus = map[string]*configMenu{
-		"Main": {
-			Items: []*configMenuItem{
-				{Title: "About", Link: "/about"},
-			},
-		},
-	}
+	_, err = app.updateMenu(t.Context(), "default", app.cfg.Blogs["default"], "main", []*configMenuItem{{Title: "About", Link: "/about"}})
+	require.NoError(t, err)
 
 	// Enable some features
 	app.cfg.Blogs["default"].Photos = &configPhotos{Enabled: true}
@@ -94,7 +89,7 @@ func Test_llmsTxt(t *testing.T) {
 	assert.Contains(t, resString, "- [Random post](http://localhost:8080/random)")
 	assert.Contains(t, resString, "- [Tags](http://localhost:8080/tags)")
 	assert.Contains(t, resString, "- [Test](http://localhost:8080/tags/test)")
-	assert.Contains(t, resString, "## Main")
+	assert.Contains(t, resString, "## main")
 	assert.Contains(t, resString, "- [About](/about)")
 	// The root blog should be featured first, the blog with a subpath second
 	assert.Less(t, strings.Index(resString, "# My Blog"), strings.Index(resString, "# Mein Blog"))

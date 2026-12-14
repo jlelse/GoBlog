@@ -172,8 +172,8 @@ func (a *goBlog) renderBase(hb *htmlbuilder.HTMLBuilder, rd *renderData, title, 
 }
 
 func (a *goBlog) renderHeaderMenu(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
-	mm := rd.Blog.Menus["main"]
-	hasMainMenu := mm != nil && len(mm.Items) > 0
+	mm := rd.Blog.menus()["main"]
+	hasMainMenu := mm != nil && len(mm.links) > 0
 	loggedIn := rd.LoggedIn()
 	if !hasMainMenu && !loggedIn {
 		return
@@ -1675,6 +1675,7 @@ func (a *goBlog) renderSettings(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 
 			// Blog settings (title, description)
 			a.renderBlogSettings(hb, rd, srd)
+			a.renderMenuSettings(hb, rd)
 
 			// Reaction settings
 			a.renderReactionSettings(hb, rd, srd)
