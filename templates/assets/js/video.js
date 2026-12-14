@@ -26,8 +26,8 @@
 
     // JS
     let script = document.createElement('script')
-    script.src = '/-/hlsjs/hls.js?v=1.7.4'
-    script.integrity = 'sha256-pWpPAyixat86CgT87AloBRv5WzJ9D9RrP11PZ2N+UlQ='
+    script.src = '/-/hlsjs/hls.js?v=1.7.5'
+    script.integrity = 'sha256-NFrzd4OksNR2RGC+Rukr5Vm2v503UnzAJ7rBwwuDIUM='
     script.onload = loadVideo
     document.head.appendChild(script)
 })()
