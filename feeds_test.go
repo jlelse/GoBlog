@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/gophertools/requests/v2"
-	"github.com/mmcdole/gofeed"
+	"github.com/mmcdole/gofeed/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,16 +37,15 @@ func Test_feeds(t *testing.T) {
 		var feed *gofeed.Feed
 		err := requests.URL("http://localhost:8080/posts." + string(typ)).Client(handlerClient).
 			Handle(func(r *http.Response) (err error) {
-				fp := gofeed.NewParser()
 				defer r.Body.Close()
-				feed, err = fp.Parse(r.Body)
+				feed, err = gofeed.Parse(r.Body)
 				return
 			}).
 			Fetch(context.Background())
 		require.NoError(t, err)
 		require.NotNil(t, feed)
 
-		assert.Equal(t, string(typ), feed.FeedType)
+		assert.Equal(t, gofeed.Format(typ), feed.Format)
 
 		if assert.Len(t, feed.Items, 1) {
 			assert.Equal(t, "Test Post", feed.Items[0].Title)
