@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dchest/captcha"
@@ -33,7 +34,7 @@ func (a *goBlog) serverHandler() http.Handler {
 	h := alice.New()
 	h = h.Append(bodylimit.BodyLimit(100 * bodylimit.MB))
 	h = h.Append(middleware.Heartbeat(pingPath))
-	if a.cfg.Server.Logging {
+	if a.logf != nil {
 		h = h.Append(a.logMiddleware)
 	}
 	h = h.Append(middleware.Recoverer, httpcompress.CompressMiddleware)
@@ -55,30 +56,32 @@ func (a *goBlog) startServer() (err error) {
 	a.reloadRouter()
 	finalHandler := a.serverHandler()
 	// Start Onion service
+	var onion *http.Server
+	var onionDone chan struct{}
 	if a.cfg.Server.Tor {
+		onion = newOnionServer(finalHandler)
+		onionDone = make(chan struct{})
 		go func() {
-			if err := a.startOnionService(finalHandler); err != nil {
+			defer close(onionDone)
+			if err := a.startOnionService(onion); err != nil {
 				a.error("Tor failed", "err", err)
 			}
 		}()
 	}
 	// Start server
 	if a.cfg.Server.HTTPSRedirect {
+		httpServer := &http.Server{
+			Handler:           http.HandlerFunc(a.redirectToHTTPS),
+			Addr:              ":" + strconv.Itoa(a.cfg.Server.HTTPSRedirectPort),
+			ReadHeaderTimeout: 1 * time.Minute,
+			ReadTimeout:       10 * time.Minute,
+			WriteTimeout:      10 * time.Minute,
+		}
+		if a.cfg.Server.HTTPSRedirectPort == 0 {
+			httpServer.Addr = ":80"
+		}
+		a.shutdown.Add(a.shutdownServer(httpServer, "http server"))
 		go func() {
-			// Start HTTP server for redirects
-			h := http.Handler(http.HandlerFunc(a.redirectToHTTPS))
-			redirectPort := a.cfg.Server.HTTPSRedirectPort
-			if redirectPort == 0 {
-				redirectPort = 80
-			}
-			httpServer := &http.Server{
-				Addr:              ":" + strconv.Itoa(redirectPort),
-				Handler:           h,
-				ReadHeaderTimeout: 1 * time.Minute,
-				ReadTimeout:       10 * time.Minute,
-				WriteTimeout:      10 * time.Minute,
-			}
-			a.shutdown.Add(a.shutdownServer(httpServer, "http server"))
 			if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 				a.error("Failed to start HTTP server", "err", err)
 			}
@@ -86,15 +89,15 @@ func (a *goBlog) startServer() (err error) {
 	}
 	// Start internal health check server
 	if hca := a.cfg.Server.HealthCheckAddress; hca != "" {
+		healthMux := http.NewServeMux()
+		healthMux.HandleFunc(healthPath, a.serveHealth)
+		healthServer := &http.Server{
+			Addr:              hca,
+			Handler:           healthMux,
+			ReadHeaderTimeout: 1 * time.Minute,
+		}
+		a.shutdown.Add(a.shutdownServer(healthServer, "health check server"))
 		go func() {
-			healthMux := http.NewServeMux()
-			healthMux.HandleFunc(healthPath, a.serveHealth)
-			healthServer := &http.Server{
-				Addr:              hca,
-				Handler:           healthMux,
-				ReadHeaderTimeout: 1 * time.Minute,
-			}
-			a.shutdown.Add(a.shutdownServer(healthServer, "health check server"))
 			if err := healthServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 				a.error("Failed to start health check server", "err", err)
 			}
@@ -106,7 +109,22 @@ func (a *goBlog) startServer() (err error) {
 		ReadTimeout:       10 * time.Minute,
 		WriteTimeout:      10 * time.Minute,
 	}
-	a.shutdown.Add(a.shutdownServer(s, "main server"))
+	a.shutdown.Add(func() {
+		var servers sync.WaitGroup
+		if onion != nil {
+			servers.Go(a.shutdownServer(onion, "tor"))
+			servers.Go(func() {
+				select {
+				case <-onionDone:
+				case <-time.After(5 * time.Second):
+					a.error("Timed out waiting for Tor to stop")
+				}
+			})
+		}
+		servers.Go(a.shutdownServer(s, "main server"))
+		servers.Wait()
+		a.closeHTTPLog()
+	})
 	s.Addr = ":" + strconv.Itoa(a.cfg.Server.Port)
 	if a.cfg.Server.PublicHTTPS {
 		s.TLSConfig = a.getCertManager().TLSConfig()

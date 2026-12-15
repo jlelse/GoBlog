@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"image"
 	"image/png"
 	"net/http"
@@ -14,6 +16,27 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.goblog.app/app/pkgs/socialimage"
 )
+
+func socialImageHash(data socialimage.Data) string {
+	hash := socialImageHashBytes(data)
+	return string(hash[:])
+}
+
+func socialImageHashBytes(data socialimage.Data) (hash [16]byte) {
+	var input [2048]byte
+	buf := input[:0]
+	buf = appendSocialImageHashField(buf, socialimage.Version)
+	buf = appendSocialImageHashField(buf, data.Title)
+	buf = appendSocialImageHashField(buf, data.Header)
+	buf = appendSocialImageHashField(buf, data.BlogTitle)
+	buf = appendSocialImageHashField(buf, data.Domain)
+	buf = appendSocialImageHashField(buf, data.BackgroundColor)
+	buf = appendSocialImageHashField(buf, data.TextColor)
+	buf = appendSocialImageHashField(buf, data.AccentColor)
+	sum := sha256.Sum256(buf)
+	hex.Encode(hash[:], sum[:8])
+	return hash
+}
 
 func socialImagesTestApp(t *testing.T) *goBlog {
 	t.Helper()

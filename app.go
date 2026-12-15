@@ -14,7 +14,6 @@ import (
 	ct "github.com/elnormous/contenttype"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/kaorimatz/go-opml"
-	rotatelogs "github.com/lestrrat-go/file-rotatelogs"
 	"github.com/nicholas-fedor/shoutrrr/pkg/router"
 	geojson "github.com/paulmach/go.geojson"
 	"github.com/samber/go-singleflightx"
@@ -24,6 +23,7 @@ import (
 	c "go.goblog.app/app/pkgs/cache"
 	"go.goblog.app/app/pkgs/plugins"
 	"go.goblog.app/app/pkgs/plugintypes"
+	"go.goblog.app/app/pkgs/rotatelog"
 )
 
 type goBlog struct {
@@ -81,7 +81,8 @@ type goBlog struct {
 	// Inits
 	initLogOnce, initMarkdownOnce, initSessionStoresOnce, initCacheOnce sync.Once
 	// Logs (HTTP)
-	logf *rotatelogs.RotateLogs
+	logf         *rotatelog.Writer
+	logCloseOnce sync.Once
 	// Logs (Program)
 	logger   *slog.Logger
 	logLevel *slog.LevelVar

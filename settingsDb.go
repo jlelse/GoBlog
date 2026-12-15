@@ -361,19 +361,9 @@ func (a *goBlog) getBlogTitle(blog string) (string, error) {
 	return a.getSettingValue(settingNameWithBlog(blog, blogTitleSetting))
 }
 
-// setBlogTitle saves the title for a blog to the database
-func (a *goBlog) setBlogTitle(blog, title string) error {
-	return a.saveSettingValue(settingNameWithBlog(blog, blogTitleSetting), title)
-}
-
 //nolint:unused
 func (a *goBlog) getBlogDescription(blog string) (string, error) {
 	return a.getSettingValue(settingNameWithBlog(blog, blogDescriptionSetting))
-}
-
-// setBlogDescription saves the description for a blog to the database
-func (a *goBlog) setBlogDescription(blog, description string) error {
-	return a.saveSettingValue(settingNameWithBlog(blog, blogDescriptionSetting), description)
 }
 
 // getBlogLongDescription returns the long description for a blog from the database

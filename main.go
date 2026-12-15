@@ -589,6 +589,17 @@ func initializeApp(cmd *cobra.Command) *goBlog {
 		app.logErrAndQuit("Failed to load config file", "err", err)
 		return nil
 	}
+	if !cmd.HasParent() {
+		if err := app.validateConfig(); err != nil {
+			app.logErrAndQuit("Failed to init config", "err", err)
+			return nil
+		}
+		// Reclaim excess logs before SQLite needs space for its WAL or migrations.
+		if err := app.initHTTPLog(); err != nil {
+			app.logErrAndQuit("Failed to initialize access log", "err", err)
+			return nil
+		}
+	}
 	if err := app.initConfig(false); err != nil {
 		app.logErrAndQuit("Failed to init config", "err", err)
 		return nil
@@ -601,7 +612,7 @@ func initializeComponents(app *goBlog) {
 
 	for _, f := range []func() error{
 		app.initTemplateAssets, app.initTemplateStrings, app.initRegexRedirects,
-		app.initHTTPLog, app.initNotificationURLs, app.initActivityPub, app.initWebAuthn, app.initOIDC,
+		app.initNotificationURLs, app.initActivityPub, app.initWebAuthn, app.initOIDC,
 	} {
 		if err := f(); err != nil {
 			app.logErrAndQuit("Failed to initialize", "err", err)
@@ -639,5 +650,6 @@ func apSendQueueCommand(fn func(app *goBlog, args []string)) func(cmd *cobra.Com
 func (a *goBlog) logErrAndQuit(msg string, args ...any) {
 	a.error(msg, args...)
 	a.shutdown.ShutdownAndWait()
+	a.closeHTTPLog()
 	os.Exit(1)
 }

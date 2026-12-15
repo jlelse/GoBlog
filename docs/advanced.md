@@ -265,7 +265,8 @@ server:
   logging: true
   logFile: data/access.log
   logMaxSize: 50 # Max size of a single log file in MB
-  logMaxFiles: 30 # Max number of rotated log files to keep
+  logMaxFiles: 30 # Maximum number of logs, including the active file
+  logCompress: true # Compress rotated logs with gzip
 ```
 
 **Debug mode:**
@@ -307,10 +308,19 @@ server:
   logging: true
   logFile: data/access.log
   logMaxSize: 50 # Max size of a single log file in MB
-  logMaxFiles: 30 # Max number of rotated log files to keep
+  logMaxFiles: 30 # Maximum number of logs, including the active file
+  logCompress: true # Compress rotated logs with gzip
 ```
 
-Access logs are rotated daily and when they reach `logMaxSize` (default 50 MB), and include timestamp, method, path, status code, and response time, but do not log client IP addresses for privacy reasons. Only the newest `logMaxFiles` (default 30) log files are kept, so the access log can use at most about `logMaxSize * logMaxFiles` (default 1.5 GB) of disk space.
+Access logs include the timestamp, method, path, status code, and response size. GoBlog omits client IP addresses for privacy. `logFile` is a relative symlink to the active dated file (for example, `access.log.20261215`). Choose an unused path or an existing GoBlog log symlink. A single GoBlog process can own each log path at a time.
+
+Logs rotate at midnight UTC on the next write, and before a write would exceed `logMaxSize` (default 50 MB). Additional files for the same day have numeric suffixes (`.1`, `.2`, …). A single oversized entry stays intact. Set `logMaxSize` to `0` to disable size rotation.
+
+At startup and on each rotation, GoBlog keeps the active log and the newest closed logs up to `logMaxFiles` files in total (default 30). Logs never expire by age. Set `logMaxFiles` to `0` to keep all logs. If you previously used `0`, note that the old 30-day expiration no longer applies.
+
+Set `server.logCompress` to `true` to gzip closed logs in the background after rotation (default: `false`). This requires a filesystem that supports hard links. GoBlog recovers interrupted compression at startup, even if compression has since been disabled. On the first log write, GoBlog compresses any remaining closed logs in plain text. The active log stays in plain text. Compressed files count toward the same retention limit and can be searched with `zgrep`.
+
+During graceful shutdown, GoBlog gives HTTP requests up to five seconds to finish before closing the access log. Requests still running after that deadline may be missing from the log. Background log maintenance gets up to five more seconds. A second shutdown signal ends the wait immediately.
 
 ### Debug Logging
 

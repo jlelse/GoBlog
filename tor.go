@@ -19,7 +19,19 @@ import (
 
 const torUsedKey contextKey = "tor"
 
-func (a *goBlog) startOnionService(h http.Handler) error {
+func newOnionServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 1 * time.Minute,
+		ReadTimeout:       10 * time.Minute,
+		WriteTimeout:      10 * time.Minute,
+		BaseContext: func(_ net.Listener) context.Context {
+			return context.WithValue(context.Background(), torUsedKey, true)
+		},
+	}
+}
+
+func (a *goBlog) startOnionService(s *http.Server) error {
 	torDataPath, err := filepath.Abs("data/tor")
 	if err != nil {
 		return err
@@ -40,22 +52,11 @@ func (a *goBlog) startOnionService(h http.Handler) error {
 	a.info("Onion service published", "address", a.torAddress)
 	// Clear cache
 	a.purgeCache()
-	// Serve handler
-	s := &http.Server{
-		Handler:           h,
-		ReadHeaderTimeout: 1 * time.Minute,
-		ReadTimeout:       10 * time.Minute,
-		WriteTimeout:      10 * time.Minute,
-		BaseContext: func(_ net.Listener) context.Context {
-			return context.WithValue(context.Background(), torUsedKey, true)
-		},
-	}
-	a.shutdown.Add(a.shutdownServer(s, "tor"))
-	a.shutdown.Add(func() {
+	defer func() {
 		if err := cancel(); err != nil {
 			a.error("failed to shutdown tor", "err", err)
 		}
-	})
+	}()
 	if err = s.Serve(listener); err != nil && err != http.ErrServerClosed {
 		return err
 	}

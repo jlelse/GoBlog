@@ -9,6 +9,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func (a *goBlog) setBlogTitle(blog, title string) error {
+	return a.saveSettingValue(settingNameWithBlog(blog, blogTitleSetting), title)
+}
+
+func (a *goBlog) setBlogDescription(blog, description string) error {
+	return a.saveSettingValue(settingNameWithBlog(blog, blogDescriptionSetting), description)
+}
+
 func Test_settingsDb_sections(t *testing.T) {
 	app := &goBlog{
 		cfg: createDefaultTestConfig(t),

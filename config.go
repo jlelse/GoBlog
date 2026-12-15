@@ -49,6 +49,7 @@ type configServer struct {
 	LogFile            string   `mapstructure:"logFile"`
 	LogMaxSize         int      `mapstructure:"logMaxSize"`  // In MB, 0 disables size-based rotation
 	LogMaxFiles        int      `mapstructure:"logMaxFiles"` // 0 disables the file count limit
+	LogCompress        bool     `mapstructure:"logCompress"`
 	Port               int      `mapstructure:"port"`
 	PublicAddress      string   `mapstructure:"publicAddress"`
 	ShortPublicAddress string   `mapstructure:"shortPublicAddress"`
@@ -438,18 +439,12 @@ func (a *goBlog) loadConfigFile(file string) error {
 	return v.Unmarshal(a.cfg)
 }
 
-func (a *goBlog) initConfig(logging bool) error {
+func (a *goBlog) validateConfig() error {
 	if a.cfg == nil {
 		a.cfg = createDefaultConfig()
 	}
 	if a.cfg.initialized {
 		return nil
-	}
-	// Update log level
-	a.updateLogLevel()
-	// Init database
-	if err := a.initDatabase(logging); err != nil {
-		return err
 	}
 	// Parse addresses and hostnames
 	if a.cfg.Server.PublicAddress == "" {
@@ -538,6 +533,30 @@ func (a *goBlog) initConfig(logging bool) error {
 	if ms := a.cfg.Micropub.MediaStorage; ms != nil && ms.MediaURL != "" {
 		ms.MediaURL = strings.TrimSuffix(ms.MediaURL, "/")
 	}
+	// Check if path for profile image is set
+	if a.cfg.User.ProfileImageFile == "" {
+		return errors.New("no file for profile image configured")
+	}
+	return nil
+}
+
+func (a *goBlog) initConfig(logging bool) error {
+	if a.cfg == nil {
+		a.cfg = createDefaultConfig()
+	}
+	if a.cfg.initialized {
+		return nil
+	}
+	// Update log level
+	a.updateLogLevel()
+	// Init database
+	if err := a.initDatabase(logging); err != nil {
+		return err
+	}
+	if err := a.validateConfig(); err != nil {
+		return err
+	}
+	var err error
 	// Load webmention settings from DB (migrating from config on first run)
 	if a.cfg.Webmention == nil {
 		a.cfg.Webmention = &configWebmention{}
@@ -546,10 +565,6 @@ func (a *goBlog) initConfig(logging bool) error {
 	_ = a.migrateBooleanSetting(webmentionDisableSendingSetting, &wm.DisableSending)
 	_ = a.migrateBooleanSetting(webmentionDisableReceivingSetting, &wm.DisableReceiving)
 	_ = a.migrateBooleanSetting(webmentionDisableInterGoblogSetting, &wm.DisableInterGoblogMentions)
-	// Check if path for profile image is set
-	if a.cfg.User.ProfileImageFile == "" {
-		return errors.New("no file for profile image configured")
-	}
 	// Check if sections already migrated to db
 	const sectionMigrationKey = "sections_migrated"
 	if val, err := a.getSettingValue(sectionMigrationKey); err != nil {
