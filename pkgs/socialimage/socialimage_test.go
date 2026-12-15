@@ -2,6 +2,7 @@ package socialimage
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -53,6 +54,39 @@ func TestRenderChangesWithTitle(t *testing.T) {
 	assert.NotEqual(t, first, second)
 }
 
+func TestRenderSharedFooter(t *testing.T) {
+	for i := range 24 {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			t.Parallel()
+			data := testData()
+			data.BlogTitle = strings.Repeat(fmt.Sprintf("Blog %d ", i/2), 10)
+			if i%2 == 0 {
+				data.Domain = "a-much-longer-domain.example.com"
+			}
+			if i == 0 {
+				data.BlogTitle, data.Domain = "", ""
+			}
+			_, err := Render(data)
+			require.NoError(t, err)
+
+			data.Title = "Another post"
+			data.Header = ""
+			data.TextColor = "#123456"
+			got, err := Render(data)
+			require.NoError(t, err)
+
+			// Compare against a freshly rasterized footer, bypassing the cache.
+			r := renderers.Get().(*renderer)
+			defer renderers.Put(r)
+			r.drawPost(data)
+			r.drawFooter(footerKey{data.BlogTitle, data.Domain})
+			want, err := r.encodePNG(data)
+			require.NoError(t, err)
+			require.Equal(t, want, got)
+		})
+	}
+}
+
 func TestRenderCustomColors(t *testing.T) {
 	data := testData()
 	data.BackgroundColor = "#000000"
@@ -97,6 +131,29 @@ func BenchmarkLongCard(b *testing.B) {
 	data := testData()
 	data.Title = strings.Repeat("Über ", 1000)
 	benchmarkCard(b, data)
+}
+
+func BenchmarkPosts(b *testing.B) {
+	for _, blogs := range []int{1, 4, 16} {
+		b.Run(fmt.Sprintf("%d-blogs", blogs), func(b *testing.B) {
+			posts := make([]Data, 64)
+			for i := range posts {
+				posts[i] = testData()
+				posts[i].Title = fmt.Sprintf("Field notes from day %d", i)
+				posts[i].Header = fmt.Sprintf("2026-12-%02d", i%28+1)
+				posts[i].BlogTitle = fmt.Sprintf("Travel and Photography Journal %d", i%blogs)
+				posts[i].Domain = "blogs.example.com"
+			}
+			b.ReportAllocs()
+			i := 0
+			for b.Loop() {
+				if _, err := Render(posts[i%len(posts)]); err != nil {
+					b.Fatal(err)
+				}
+				i++
+			}
+		})
+	}
 }
 
 func benchmarkCard(b *testing.B, data Data) {

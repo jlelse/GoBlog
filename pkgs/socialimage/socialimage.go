@@ -35,6 +35,7 @@ const (
 	contentWidth  = Width - 2*margin
 	maxTitleLines = 4
 	lineHeight    = 78
+	dividerY      = 498
 	stride        = 1 + Width/4 // PNG filter byte, then four palette indices per byte
 
 	PaletteSize = 4
@@ -97,24 +98,80 @@ var renderers = sync.Pool{New: func() any {
 func Render(data Data) ([]byte, error) {
 	r := renderers.Get().(*renderer)
 	defer renderers.Put(r)
-	clear(r.rows[:])
+	r.drawPost(data)
+	rows := r.rows[dividerY*stride:]
+	key := footerKey{data.BlogTitle, data.Domain}
+	if !footers.load(key, rows) {
+		r.drawFooter(key)
+		footers.store(key, rows)
+	}
+	return r.encodePNG(data)
+}
+
+func (r *renderer) drawPost(data Data) {
+	clear(r.rows[:dividerY*stride])
 	lines := wrapTitle(r.title, data.Title)
 	offset := (maxTitleLines - len(lines)) * lineHeight / 2
 	r.drawText(r.header, fitText(r.header, data.Header, contentWidth), margin, 108+offset)
 	for i, line := range lines {
 		r.drawText(r.title, line, margin, 192+offset+i*lineHeight)
 	}
-	for y := 498; y < 500; y++ {
+}
+
+// Footer rows contain palette indices, so they can be reused across color schemes.
+type footerKey struct {
+	blog, domain string
+}
+
+type footerCache struct {
+	mu      sync.RWMutex
+	entries [16]struct {
+		key  footerKey
+		rows []byte
+	}
+	next int
+}
+
+var footers footerCache
+
+func (c *footerCache) load(key footerKey, rows []byte) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, entry := range c.entries {
+		if entry.rows != nil && entry.key == key {
+			copy(rows, entry.rows)
+			return true
+		}
+	}
+	return false
+}
+
+func (c *footerCache) store(key footerKey, rows []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, entry := range c.entries {
+		if entry.rows != nil && entry.key == key {
+			return
+		}
+	}
+	entry := &c.entries[c.next]
+	entry.key = footerKey{strings.Clone(key.blog), strings.Clone(key.domain)}
+	entry.rows = append(entry.rows[:0], rows...)
+	c.next = (c.next + 1) % len(c.entries)
+}
+
+func (r *renderer) drawFooter(key footerKey) {
+	clear(r.rows[dividerY*stride:])
+	for y := dividerY; y < dividerY+2; y++ {
 		start := y*stride + 1 + margin/4
 		for i := range contentWidth / 4 {
 			r.rows[start+i] = 0xff // four accent pixels
 		}
 	}
-	domain := fitText(r.small, data.Domain, contentWidth/2)
-	x := Width - margin - font.MeasureString(r.small, domain).Ceil()
-	r.drawText(r.small, domain, x, 564)
-	r.drawText(r.footer, fitText(r.footer, data.BlogTitle, x-40-margin), margin, 564)
-	return r.encodePNG(data)
+	label := fitText(r.small, key.domain, contentWidth/2)
+	x := Width - margin - font.MeasureString(r.small, label).Ceil()
+	r.drawText(r.small, label, x, 564)
+	r.drawText(r.footer, fitText(r.footer, key.blog, x-40-margin), margin, 564)
 }
 
 func (r *renderer) drawText(face font.Face, text string, x, y int) {
