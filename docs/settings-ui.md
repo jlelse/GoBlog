@@ -12,6 +12,12 @@ Set the blog title and subtitle (description) that appear in the header, feeds, 
 
 An additional, more extensive blog description. When set, it is used as the `<meta name="description">` on blog index and other pages without a more specific description, and it appears in the generated `llms.txt`.
 
+### Announcement Banner
+
+In **Settings → Blog**, enter a message under **Announcement banner** and select **Update**. The banner appears above the header on every page of that blog. Clear the field and select **Update** to hide it. Markdown formatting and links are supported, for example `**New:** [Read the latest updates](/updates)`. Images, their alt text, and raw HTML are ignored.
+
+On the first start after upgrading, GoBlog imports each blog's `announcement.text` from YAML. You can then remove the `announcement` block. Later starts use only the database, even after you clear the banner.
+
 ### llms.txt
 
 GoBlog automatically serves an [`llms.txt`](https://llmstxt.org) file at `/llms.txt` describing each configured blog. It uses the blog title, language, and (long) description and includes links to the blog, its sitemap, enabled features (photos, search, statistics, blogroll, geo map, contact, ...), sections, taxonomies with their values, and the configured menus. Blogs without a subpath are listed first, followed by subpath blogs.

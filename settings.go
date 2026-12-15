@@ -12,6 +12,8 @@ import (
 
 	"github.com/pquerna/otp/totp"
 	"github.com/samber/lo"
+	"go.goblog.app/app/pkgs/builderpool"
+	"go.goblog.app/app/pkgs/htmlbuilder"
 )
 
 const settingsPath = "/settings"
@@ -81,9 +83,6 @@ func (a *goBlog) serveSettings(w http.ResponseWriter, r *http.Request) {
 	a.render(w, r, a.renderSettings, &renderData{
 		Data: &settingsRenderData{
 			blog:                        blog,
-			blogTitle:                   bc.Title,
-			blogDescription:             bc.Description,
-			blogLongDescription:         bc.LongDescription,
 			sections:                    sections,
 			defaultSection:              bc.DefaultSection,
 			hideOldContentWarning:       bc.hideOldContentWarning,
@@ -199,10 +198,15 @@ const settingsUpdateMenuPath = "/menu"
 var menuNames = []string{"main", "footer"}
 
 func (a *goBlog) prepareMenu(menu *configMenu) {
+	links := builderpool.Get()
+	defer builderpool.Put(links)
+	hb := htmlbuilder.NewHTMLBuilder(links)
 	menu.links = make([]configMenuItem, len(menu.Items))
 	for i, item := range menu.Items {
 		menu.links[i] = configMenuItem{Title: a.renderMdTitle(item.Title), Link: item.Link}
+		renderMenuLink(hb, item.Link, menu.links[i].Title)
 	}
+	menu.linksHTML = links.String()
 }
 
 func (a *goBlog) settingsUpdateMenu(w http.ResponseWriter, r *http.Request) {
@@ -473,38 +477,53 @@ func (a *goBlog) settingsUpdateUser(w http.ResponseWriter, r *http.Request) {
 
 const settingsUpdateBlogPath = "/blog"
 
+type blogSettings struct {
+	title, description, longDescription string
+	renderedTitle                       string
+	announcement                        renderedText
+}
+
+func (bc *configBlog) blogSettings() *blogSettings {
+	if settings := bc.activeSettings.Load(); settings != nil {
+		return settings
+	}
+	// A blog used before database initialization only has its config defaults.
+	settings := bc.configBlogSettings()
+	bc.activeSettings.CompareAndSwap(nil, &settings)
+	return bc.activeSettings.Load()
+}
+
+func (bc *configBlog) configBlogSettings() blogSettings {
+	return blogSettings{title: bc.Title, renderedTitle: bc.Title, description: bc.Description, longDescription: bc.LongDescription}
+}
+
+func (a *goBlog) publishBlogSettings(bc *configBlog, settings blogSettings) {
+	settings.renderedTitle = a.renderMdTitle(settings.title)
+	settings.announcement.text = ""
+	if settings.announcement.source != "" {
+		settings.announcement.text = a.renderAnnouncement(settings.announcement.source)
+	}
+	bc.activeSettings.Store(&settings)
+}
+
 func (a *goBlog) settingsUpdateBlog(w http.ResponseWriter, r *http.Request) {
 	blog, bc := a.getBlog(r)
-	// Read values
-	blogTitle := r.FormValue(blogTitleSetting)                     //nolint:gosec
-	blogDescription := r.FormValue(blogDescriptionSetting)         //nolint:gosec
-	blogLongDescription := r.FormValue(blogLongDescriptionSetting) //nolint:gosec
-	// Title is required
-	if blogTitle == "" {
+	settings := blogSettings{
+		title:           r.FormValue(blogTitleSetting),           //nolint:gosec
+		description:     r.FormValue(blogDescriptionSetting),     //nolint:gosec
+		longDescription: r.FormValue(blogLongDescriptionSetting), //nolint:gosec
+	}
+	if settings.title == "" {
 		a.serveError(w, r, "Blog title must not be empty", http.StatusBadRequest)
 		return
 	}
-	// Update title
-	err := a.setBlogTitle(blog, blogTitle)
-	if err != nil {
-		a.serveError(w, r, "Failed to update blog title in database", http.StatusInternalServerError)
+	if text := r.PostForm.Get(blogAnnouncementSetting); strings.TrimSpace(text) != "" {
+		settings.announcement.source = text
+	}
+	if err := a.saveBlogSettings(r.Context(), blog, settings, r.PostForm.Has(blogAnnouncementSetting)); err != nil {
+		a.serveError(w, r, "Failed to update blog settings in database", http.StatusInternalServerError)
 		return
 	}
-	// Update description
-	err = a.setBlogDescription(blog, blogDescription)
-	if err != nil {
-		a.serveError(w, r, "Failed to update blog description in database", http.StatusInternalServerError)
-		return
-	}
-	// Update long description
-	err = a.setBlogLongDescription(blog, blogLongDescription)
-	if err != nil {
-		a.serveError(w, r, "Failed to update long blog description in database", http.StatusInternalServerError)
-		return
-	}
-	bc.Title = blogTitle
-	bc.Description = blogDescription
-	bc.LongDescription = blogLongDescription
 	a.purgeCache()
 	http.Redirect(w, r, bc.getRelativePath(settingsPath), http.StatusFound)
 }

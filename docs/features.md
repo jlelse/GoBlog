@@ -239,7 +239,7 @@ Display blogs you follow via an OPML file. Enable per blog in YAML (see [`exampl
 
 ## Announcement Banner
 
-Display a Markdown banner on all pages of a blog. Useful for temporary notices, scheduled maintenance, or important updates. Configure via YAML.
+Display a Markdown banner on all pages of a blog. Set or clear it in [Settings → Blog](settings-ui.md#announcement-banner).
 
 ## Text-to-Speech (TTS)
 

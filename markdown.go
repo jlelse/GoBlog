@@ -60,7 +60,11 @@ func (a *goBlog) initMarkdown() {
 	a.initMarkdownOnce.Do(func() {
 		a.mdParser = parser.New(a.defaultMarkdownParserOptions()...)
 		a.mdRenderer = html.New(a.defaultMarkdownRendererOptions(
+			html.WithUnsafe(),
 			html.WithExtensions(customRenderer{}),
+		)...)
+		a.announcementRenderer = html.New(a.defaultMarkdownRendererOptions(
+			html.WithNodeRenderer(ast.KindImage, html.NodeRendererFunc(skipImage)),
 		)...)
 		a.titleMdParser = parser.New(
 			parser.WithDefaultParsers(false),
@@ -100,7 +104,6 @@ const chromaStyleName = "monokai"
 
 func (a *goBlog) defaultMarkdownRendererOptions(additional ...html.Option) []html.Option {
 	return append([]html.Option{
-		html.WithUnsafe(),
 		html.WithExtensions(
 			extension.NewTableHTMLRenderer(),
 			extension.NewStrikethroughHTMLRenderer(),
@@ -322,6 +325,10 @@ func renderLink(w io.Writer, source []byte, node ast.Node, entering bool, rc ren
 		hb.WriteElementClose("a")
 	}
 	return ast.WalkContinue, nil
+}
+
+func skipImage(io.Writer, []byte, ast.Node, bool, renderer.Context) (ast.WalkStatus, error) {
+	return ast.WalkSkipChildren, nil
 }
 
 func renderImage(w io.Writer, source []byte, node ast.Node, entering bool, rc renderer.Context) (ast.WalkStatus, error) {

@@ -32,6 +32,7 @@ const (
 	blogTitleSetting                    = "blogtitle"
 	blogDescriptionSetting              = "blogdescription"
 	blogLongDescriptionSetting          = "bloglongdescription"
+	blogAnnouncementSetting             = "blogannouncement"
 	menusMigratedSetting                = "menus_migrated"
 	reactionsEnabledSetting             = "reactionsenabled"
 	reactionsSetting                    = "reactions"
@@ -103,6 +104,56 @@ func (a *goBlog) setApMovedTo(blog, target string) error {
 // deleteApMovedTo removes the movedTo setting for a blog's ActivityPub account
 func (a *goBlog) deleteApMovedTo(blog string) error {
 	return a.deleteSettingValue(settingNameWithBlog(blog, apMovedToSetting))
+}
+
+func (a *goBlog) saveBlogSettings(ctx context.Context, blog string, settings blogSettings, updateAnnouncement bool) error {
+	bc := a.cfg.Blogs[blog]
+	bc.blogSettingsMu.Lock()
+	defer bc.blogSettingsMu.Unlock()
+	if !updateAnnouncement {
+		settings.announcement = bc.blogSettings().announcement
+	}
+	err := a.db.execTransaction(ctx, `insert into settings (name, value) values
+		(?, ?), (?, ?), (?, ?), (?, ?)
+		on conflict (name) do update set value = excluded.value`,
+		settingNameWithBlog(blog, blogTitleSetting), settings.title,
+		settingNameWithBlog(blog, blogDescriptionSetting), settings.description,
+		settingNameWithBlog(blog, blogLongDescriptionSetting), settings.longDescription,
+		settingNameWithBlog(blog, blogAnnouncementSetting), settings.announcement.source)
+	if err != nil {
+		return err
+	}
+	a.publishBlogSettings(bc, settings)
+	return nil
+}
+
+func (a *goBlog) loadBlogSettings(blog string, bc *configBlog) error {
+	settings := bc.configBlogSettings()
+	if err := a.migrateStringSetting(settingNameWithBlog(blog, blogTitleSetting), &settings.title); err != nil {
+		return err
+	}
+	if err := a.migrateStringSetting(settingNameWithBlog(blog, blogDescriptionSetting), &settings.description); err != nil {
+		return err
+	}
+	if err := a.migrateStringSetting(settingNameWithBlog(blog, blogLongDescriptionSetting), &settings.longDescription); err != nil {
+		return err
+	}
+	key := settingNameWithBlog(blog, blogAnnouncementSetting)
+	var initial string
+	if bc.Announcement != nil {
+		initial = bc.Announcement.Text
+	}
+	// An empty row also marks the migration complete, even after clearing the banner.
+	if _, err := a.db.Exec("insert into settings (name, value) values (?, ?) on conflict (name) do nothing", key, initial); err != nil {
+		return err
+	}
+	text, err := a.getSettingValue(key)
+	if err != nil {
+		return err
+	}
+	settings.announcement.source = text
+	a.publishBlogSettings(bc, settings)
+	return nil
 }
 
 func (a *goBlog) loadMenus(blog string, bc *configBlog) error {
@@ -332,15 +383,10 @@ func (a *goBlog) getBlogLongDescription(blog string) (string, error) {
 	return a.getSettingValue(settingNameWithBlog(blog, blogLongDescriptionSetting))
 }
 
-// setBlogLongDescription saves the long description for a blog to the database
-func (a *goBlog) setBlogLongDescription(blog, description string) error {
-	return a.saveSettingValue(settingNameWithBlog(blog, blogLongDescriptionSetting), description)
-}
-
 // hasDeprecatedBlogTitleDescriptionConfig checks if deprecated blog title/description config options are still present
 func (a *goBlog) hasDeprecatedBlogTitleDescriptionConfig() bool {
 	for _, bc := range a.cfg.Blogs {
-		if bc.configTitle != "" || bc.configDescription != "" {
+		if bc.Title != "" || bc.Description != "" {
 			return true
 		}
 	}

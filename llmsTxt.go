@@ -38,10 +38,12 @@ func (a *goBlog) generateLlmsTxt(w http.ResponseWriter) {
 		}
 		bc := a.cfg.Blogs[blog]
 		// Title, language and descriptions as blockquote lines
-		if title := a.renderedBlogTitle(bc); title != "" {
+		settings := bc.blogSettings()
+		title := settings.renderedTitle
+		if title != "" {
 			fmt.Fprintf(w, "# %s\n\n", title)
 		}
-		for _, quote := range []string{fmt.Sprintf("%s: %s", a.ts.GetTemplateStringVariant(bc.Lang, "llmslanguage"), bc.Lang), bc.Description, bc.LongDescription} {
+		for _, quote := range []string{fmt.Sprintf("%s: %s", a.ts.GetTemplateStringVariant(bc.Lang, "llmslanguage"), bc.Lang), settings.description, settings.longDescription} {
 			if quote == "" {
 				continue
 			}
@@ -59,7 +61,7 @@ func (a *goBlog) generateLlmsTxt(w http.ResponseWriter) {
 		}
 		// Start page and sitemap
 		fmt.Fprintf(w, "## %s\n\n", a.ts.GetTemplateStringVariant(bc.Lang, "llmsblog"))
-		fmt.Fprintf(w, "- [%s](%s)%s\n", a.renderedBlogTitle(bc), a.getFullAddress(bc.getRelativePath("")), a.listDesc(cmp.Or(bc.Description, bc.LongDescription)))
+		fmt.Fprintf(w, "- [%s](%s)%s\n", title, a.getFullAddress(bc.getRelativePath("")), a.listDesc(cmp.Or(settings.description, settings.longDescription)))
 		fmt.Fprintf(w, "- [%s](%s)\n\n", a.ts.GetTemplateStringVariant(bc.Lang, "llmssitemap"), a.getFullAddress(sitemapPath))
 		// Enabled features
 		fmt.Fprintf(w, "## %s\n\n", a.ts.GetTemplateStringVariant(bc.Lang, "llmsfeatures"))

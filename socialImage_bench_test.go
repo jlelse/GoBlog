@@ -37,17 +37,17 @@ func BenchmarkSocialImageURL(b *testing.B) {
 	title := app.titleOrFallback(p)
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = app.socialImageURL(p, title)
+		_ = app.socialImageURL(p, title, app.renderedBlogTitle(app.getBlogFromPost(p)))
 	}
 }
 
 func BenchmarkRenderPostOpenGraphMetaWithSocialImage(b *testing.B) {
 	app, p := socialImageBenchmarkApp(b, true)
 	hb := htmlbuilder.NewHTMLBuilder(io.Discard)
-	rd := &renderData{Description: app.postSummary(p)}
+	rd := &renderData{Description: app.postSummary(p), renderedBlogTitle: app.renderedBlogTitle(app.getBlogFromPost(p))}
 	b.ReportAllocs()
 	for b.Loop() {
-		app.renderPostOpenGraphMeta(hb, rd, p, true)
+		app.renderPostOpenGraphMeta(hb, rd, p, p.RenderedTitle, true)
 	}
 }
 
@@ -76,7 +76,7 @@ func BenchmarkSocialImageRequest(b *testing.B) {
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			app, p := socialImageBenchmarkApp(b, tc.cacheEnabled)
-			imageURL := app.socialImageURL(p, app.titleOrFallback(p))
+			imageURL := app.testSocialImageURL(p)
 			request := func() {
 				req := httptest.NewRequest(http.MethodGet, imageURL, nil)
 				if tc.loggedIn {

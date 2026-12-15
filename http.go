@@ -324,7 +324,7 @@ func (a *goBlog) wrapPluginRouteHandler(route plugintypes.Route) http.Handler {
 				}
 				a.error("Plugin route panicked", "method", route.Method, "path", route.Path, "err", rec)
 				if ww.Status() == 0 {
-					a.ServeError(ww, r, "", http.StatusInternalServerError)
+					a.serveError(ww, r, "", http.StatusInternalServerError)
 				}
 			}
 		}()

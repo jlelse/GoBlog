@@ -71,7 +71,7 @@ func (s *micropubImplementation) getChannels() []micropub.Channel {
 	allChannels := []micropub.Channel{}
 	for b, bc := range s.a.cfg.Blogs {
 		allChannels = append(allChannels, micropub.Channel{
-			Name: fmt.Sprintf("%s: %s", b, bc.Title),
+			Name: fmt.Sprintf("%s: %s", b, bc.blogSettings().title),
 			UID:  b,
 		})
 		for s, sc := range bc.Sections {

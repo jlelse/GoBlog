@@ -67,7 +67,7 @@ func Test_seoPostOpenGraph(t *testing.T) {
 	ogTitle, ok := doc.Find(`meta[property="og:title"]`).Attr("content")
 	require.True(t, ok, "og:title missing: "+resString)
 	assert.Equal(t, "Test Post", ogTitle)
-	titleText := strings.TrimSuffix(doc.Find("title").Text(), " - "+app.cfg.Blogs[app.cfg.DefaultBlog].Title)
+	titleText := strings.TrimSuffix(doc.Find("title").Text(), " - "+app.cfg.Blogs[app.cfg.DefaultBlog].blogSettings().renderedTitle)
 	assert.Equal(t, "Test Post", titleText)
 	// og:description from the post summary
 	ogDesc, ok := doc.Find(`meta[property="og:description"]`).Attr("content")
@@ -82,6 +82,25 @@ func Test_seoPostOpenGraph(t *testing.T) {
 	pubTime, ok := doc.Find(`meta[property="article:published_time"]`).Attr("content")
 	require.True(t, ok, resString)
 	assert.Equal(t, toLocalTime("2020-10-15T10:00:00Z").Format(time.RFC3339), pubTime)
+}
+
+func Test_seoUntitledPost(t *testing.T) {
+	app := seoTestApp(t, nil)
+	require.NoError(t, app.createPost(&post{
+		Path: "/note", Section: "posts", Status: statusPublished, Published: "2020-10-15T10:00:00Z",
+		Content: "Use `*literal*` & **bold** text.\n\nMore text.",
+	}))
+	doc, _ := seoFetch(t, app, "/note")
+	const summary = "Use *literal* & bold text."
+	require.Equal(t, summary, doc.Find(`meta[name="description"]`).AttrOr("content", ""))
+	require.Equal(t, summary, doc.Find(`meta[property="og:title"]`).AttrOr("content", ""))
+	require.Equal(t, summary, doc.Find("article h1.visually-hidden").Text())
+	var ld postJSONLD
+	require.NoError(t, json.Unmarshal([]byte(doc.Find(`script[type="application/ld+json"]`).Text()), &ld))
+	require.Equal(t, summary, ld.Headline)
+	var share shareData
+	require.NoError(t, json.Unmarshal([]byte(doc.Find("#shareData").Text()), &share))
+	require.Equal(t, summary, share.Title)
 }
 
 func Test_seoPostJSONLD(t *testing.T) {

@@ -4,8 +4,6 @@ import (
 	"cmp"
 	"net/url"
 	"strings"
-
-	"go.goblog.app/app/pkgs/builderpool"
 )
 
 type shareService struct {
@@ -50,17 +48,14 @@ func newShareData(title, url string) shareData {
 }
 
 func buildShareText(title, url string) string {
-	sb := builderpool.Get()
-	defer builderpool.Put(sb)
-	if title != "" {
-		sb.WriteString(title)
-		sb.WriteString("\n\n")
+	if title == "" {
+		return url
 	}
-	sb.WriteString(url)
-	return sb.String()
+	return title + "\n\n" + url
 }
 
 func buildShareServices(title, url, text string) []shareService {
+	title = strings.Join(strings.Fields(title), " ")
 	services := make([]shareService, 0, len(shareServiceDefinitions))
 	for _, def := range shareServiceDefinitions {
 		services = append(services, shareService{
@@ -75,7 +70,7 @@ func buildShareServices(title, url, text string) []shareService {
 var mailtoLineBreaks = strings.NewReplacer("\r\n", "\r\n", "\n", "\r\n", "\r", "\r\n")
 
 func shareEmailURL(title, url, text string, _ int) string {
-	subject := cmp.Or(strings.Join(strings.Fields(title), " "), url)
+	subject := cmp.Or(title, url)
 	body := mailtoLineBreaks.Replace(cmp.Or(text, url))
 	return "mailto:?subject=" + queryEscape(subject) + "&body=" + queryEscape(body)
 }
@@ -91,12 +86,11 @@ func shareBlueskyURL(_, url, text string, limit int) string {
 }
 
 func shareRedditURL(title, url, _ string, limit int) string {
-	title = cmp.Or(strings.Join(strings.Fields(title), " "), url)
+	title = cmp.Or(title, url)
 	return "https://www.reddit.com/submit?type=link&url=" + queryEscape(url) + "&title=" + queryEscape(truncateStringWithEllipsis(title, limit))
 }
 
 func shareHackerNewsURL(title, url, _ string, limit int) string {
-	title = strings.Join(strings.Fields(title), " ")
 	return "https://news.ycombinator.com/submitlink?u=" + queryEscape(url) + "&t=" + queryEscape(truncateStringWithEllipsis(title, limit))
 }
 
@@ -139,11 +133,13 @@ func limitRunes(value string, limit int) string {
 	if limit <= 0 {
 		return ""
 	}
-	runes := []rune(value)
-	if len(runes) <= limit {
-		return value
+	for i := range value {
+		if limit == 0 {
+			return value[:i]
+		}
+		limit--
 	}
-	return string(runes[:limit])
+	return value
 }
 
 func queryEscape(value string) string {

@@ -21,8 +21,8 @@ const (
 )
 
 type socialImageRequest struct {
-	post  *post
-	title string
+	post             *post
+	title, blogTitle string
 }
 
 func (a *goBlog) socialImagesEnabled() bool {
@@ -36,11 +36,11 @@ func (a *goBlog) socialImagesEnabledForPost(p *post) bool {
 	return p.Status == statusPublished && (p.Visibility == visibilityPublic || p.Visibility == visibilityUnlisted)
 }
 
-func (a *goBlog) socialImageData(p *post, title string) socialimage.Data {
+func (a *goBlog) socialImageData(p *post, title, blogTitle string) socialimage.Data {
 	si := a.cfg.SocialImages
 	data := socialimage.Data{
 		Title:           title,
-		BlogTitle:       a.renderedBlogTitle(a.getBlogFromPost(p)),
+		BlogTitle:       blogTitle,
 		Domain:          a.cfg.Server.publicHostPort,
 		BackgroundColor: si.BackgroundColor,
 		TextColor:       si.TextColor,
@@ -78,7 +78,7 @@ func socialImageHashBytes(data socialimage.Data) (hash [16]byte) {
 	return hash
 }
 
-func (a *goBlog) socialImageHashForPost(p *post, title string) (hash [16]byte) {
+func (a *goBlog) socialImageHashForPost(p *post, title, blogTitle string) (hash [16]byte) {
 	si := a.cfg.SocialImages
 	var input [2048]byte
 	buf := input[:0]
@@ -88,7 +88,7 @@ func (a *goBlog) socialImageHashForPost(p *post, title string) (hash [16]byte) {
 		buf = published.AppendFormat(buf, time.DateOnly)
 	}
 	buf = append(buf, 0)
-	buf = appendSocialImageHashField(buf, a.renderedBlogTitle(a.getBlogFromPost(p)))
+	buf = appendSocialImageHashField(buf, blogTitle)
 	buf = appendSocialImageHashField(buf, a.cfg.Server.publicHostPort)
 	buf = appendSocialImageHashField(buf, si.BackgroundColor)
 	buf = appendSocialImageHashField(buf, si.TextColor)
@@ -98,8 +98,8 @@ func (a *goBlog) socialImageHashForPost(p *post, title string) (hash [16]byte) {
 	return hash
 }
 
-func (a *goBlog) socialImageURL(p *post, title string) string {
-	hash := a.socialImageHashForPost(p, title)
+func (a *goBlog) socialImageURL(p *post, title, blogTitle string) string {
+	hash := a.socialImageHashForPost(p, title, blogTitle)
 	u := url.URL{Path: p.Path}
 	escapedPath := u.EscapedPath()
 	baseAddress := strings.TrimSuffix(a.cfg.Server.PublicAddress, "/")
@@ -132,14 +132,15 @@ func (a *goBlog) socialImageMiddleware(next, fallback http.Handler) http.Handler
 			fallback.ServeHTTP(w, r)
 			return
 		}
-		title := a.titleOrFallback(p)
-		hash := a.socialImageHashForPost(p, title)
-		ctx := context.WithValue(r.Context(), socialImageRequestKey, &socialImageRequest{
-			post:  p,
-			title: title,
-		})
+		request := &socialImageRequest{
+			post:      p,
+			title:     a.titleOrFallback(p),
+			blogTitle: a.renderedBlogTitle(a.getBlogFromPost(p)),
+		}
+		ctx := context.WithValue(r.Context(), socialImageRequestKey, request)
 		if p.Visibility == visibilityPublic && !a.isPrivate() {
 			ctx = context.WithValue(ctx, cacheLoggedInKey, true)
+			hash := a.socialImageHashForPost(p, request.title, request.blogTitle)
 			if r.URL.Query().Get(socialImageVersionParam) == string(hash[:]) {
 				ctx = context.WithValue(ctx, cacheImmutableKey, true)
 			}
@@ -157,7 +158,7 @@ func (a *goBlog) serveSocialImage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	img, err := socialimage.Render(a.socialImageData(request.post, request.title))
+	img, err := socialimage.Render(a.socialImageData(request.post, request.title, request.blogTitle))
 	if err != nil {
 		a.error("Failed to generate social image", "err", err, "path", request.post.Path)
 		a.serveError(w, r, "Failed to generate social image", http.StatusInternalServerError)

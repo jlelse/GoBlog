@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/samber/lo"
@@ -105,37 +107,67 @@ func Test_settingsDb_blogTitleDescription(t *testing.T) {
 	require.Equal(t, "Updated Description", description)
 }
 
+func TestBlogSettingsYAMLMigration(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yml")
+	require.NoError(t, os.WriteFile(path, []byte(`
+blogs:
+  default:
+    title: Original title
+    description: Original description
+    announcement:
+      text: Original announcement
+`), 0600))
+	start := func() *goBlog {
+		t.Helper()
+		app := &goBlog{}
+		require.NoError(t, app.loadConfigFile(path))
+		app.cfg.Db.File = filepath.Join(dir, "blog.db")
+		app.cfg.Db.MigrationCache = filepath.Join(dir, "migration.json")
+		require.NoError(t, app.initConfig(false))
+		return app
+	}
+	app := start()
+	for key, expected := range map[string]string{
+		blogTitleSetting: "Original title", blogDescriptionSetting: "Original description",
+		blogAnnouncementSetting: "Original announcement",
+	} {
+		value, err := app.getSettingValue(settingNameWithBlog("default", key))
+		require.NoError(t, err)
+		require.Equal(t, expected, value)
+	}
+	updated := blogSettings{title: "Updated title", description: "Updated description", longDescription: "Long description"}
+	require.NoError(t, app.saveBlogSettings(t.Context(), "default", updated, true))
+	require.NoError(t, app.db.close())
+
+	app = start()
+	defer app.db.close()
+	settings := app.cfg.Blogs["default"].blogSettings()
+	require.Equal(t, updated.title, settings.title)
+	require.Equal(t, updated.description, settings.description)
+	require.Equal(t, updated.longDescription, settings.longDescription)
+	require.Empty(t, settings.announcement.source)
+}
+
 func Test_hasDeprecatedBlogTitleDescriptionConfig(t *testing.T) {
 	app := &goBlog{
 		cfg: createDefaultTestConfig(t),
 	}
 
-	// Before initConfig, there's no configTitle/configDescription set
-	require.False(t, app.hasDeprecatedBlogTitleDescriptionConfig())
-
-	// Now run initConfig which will set configTitle/configDescription from default blog config
-	_ = app.initConfig(false)
-
-	// After initConfig, configTitle and configDescription should be set from the default blog config
-	// Default blog has Title: "My Blog" and Description: "Welcome to my blog."
+	require.NoError(t, app.initConfig(false))
 	require.True(t, app.hasDeprecatedBlogTitleDescriptionConfig())
 
-	// Simulate removing deprecated config by clearing configTitle and configDescription
-	blog := app.cfg.DefaultBlog
-	app.cfg.Blogs[blog].configTitle = ""
-	app.cfg.Blogs[blog].configDescription = ""
+	bc := app.cfg.Blogs[app.cfg.DefaultBlog]
+	bc.Title, bc.Description = "", ""
+	require.NoError(t, app.loadBlogSettings(app.cfg.DefaultBlog, bc))
+	settings := bc.blogSettings()
+	require.Equal(t, "My Blog", settings.title)
+	require.Equal(t, "Welcome to my blog.", settings.description)
 	require.False(t, app.hasDeprecatedBlogTitleDescriptionConfig())
 
-	// Set only title
-	app.cfg.Blogs[blog].configTitle = "Old Title"
+	bc.Title = "Old Title"
 	require.True(t, app.hasDeprecatedBlogTitleDescriptionConfig())
 
-	// Reset title, set description
-	app.cfg.Blogs[blog].configTitle = ""
-	app.cfg.Blogs[blog].configDescription = "Old Description"
+	bc.Title, bc.Description = "", "Old Description"
 	require.True(t, app.hasDeprecatedBlogTitleDescriptionConfig())
-
-	// Reset both
-	app.cfg.Blogs[blog].configDescription = ""
-	require.False(t, app.hasDeprecatedBlogTitleDescriptionConfig())
 }

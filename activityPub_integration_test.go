@@ -150,7 +150,9 @@ func TestIntegrationActivityPubWithGoToSocial(t *testing.T) {
 
 	t.Run("Update profile", func(t *testing.T) {
 		// Update blog title and check that GoToSocial received the update
-		gb.cfg.Blogs[gb.cfg.DefaultBlog].Title = "GoBlog ActivityPub Test Blog Updated"
+		settings := *gb.cfg.Blogs[gb.cfg.DefaultBlog].blogSettings()
+		settings.title = "GoBlog ActivityPub Test Blog Updated"
+		require.NoError(t, gb.saveBlogSettings(t.Context(), gb.cfg.DefaultBlog, settings, false))
 		gb.apSendProfileUpdates()
 
 		require.Eventually(t, func() bool {

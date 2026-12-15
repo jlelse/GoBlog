@@ -2,6 +2,7 @@
 package minify
 
 import (
+	"io"
 	"sync"
 
 	"github.com/tdewolff/minify/v2"
@@ -14,13 +15,28 @@ import (
 )
 
 var getMinifier = sync.OnceValue(func() *minify.M {
+	return newMinifier(mCss.Minify)
+})
+
+// NewPage skips a second CSS pass for compiled assets, preserving their CSP hashes.
+func NewPage(compiled func([]byte) bool) *minify.M {
+	return newMinifier(func(m *minify.M, w io.Writer, r io.Reader, params map[string]string) error {
+		if buf, ok := r.(interface{ Bytes() []byte }); ok && compiled(buf.Bytes()) {
+			_, err := w.Write(buf.Bytes())
+			return err
+		}
+		return mCss.Minify(m, w, r, params)
+	})
+}
+
+func newMinifier(css minify.MinifierFunc) *minify.M {
 	m := minify.New()
 	// HTML
 	m.AddFunc(contenttype.HTML, (&mHtml.Minifier{
 		KeepDocumentTags: true,
 	}).Minify)
 	// CSS
-	m.AddFunc(contenttype.CSS, mCss.Minify)
+	m.AddFunc(contenttype.CSS, css)
 	// JS
 	m.AddFunc(contenttype.JS, mJs.Minify)
 	m.AddFunc("application/javascript", mJs.Minify)
@@ -33,7 +49,7 @@ var getMinifier = sync.OnceValue(func() *minify.M {
 	m.AddFunc(contenttype.JSONFeed, mJson.Minify)
 	m.AddFunc(contenttype.AS, mJson.Minify)
 	return m
-})
+}
 
 // Get returns the minifier instance.
 func Get() *minify.M {

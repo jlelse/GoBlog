@@ -12,6 +12,7 @@ import (
 	"github.com/kaorimatz/go-opml"
 	"github.com/mergestat/timediff"
 	"github.com/samber/lo"
+	"go.goblog.app/app/pkgs/builderpool"
 	"go.goblog.app/app/pkgs/contenttype"
 	"go.goblog.app/app/pkgs/htmlbuilder"
 	"go.goblog.app/app/pkgs/plugintypes"
@@ -20,7 +21,7 @@ import (
 )
 
 func (a *goBlog) renderEditorPreview(hb *htmlbuilder.HTMLBuilder, bc *configBlog, p *post) {
-	a.renderPostTitle(hb, p)
+	a.renderPostTitle(hb, p, a.titleOrFallback(p))
 	a.renderPostMeta(hb, p, bc, "preview")
 	a.postHTMLToWriter(hb, &postHTMLOptions{p: p, absolute: true})
 	a.renderPostTrack(hb, p, bc, true)
@@ -33,13 +34,22 @@ func (a *goBlog) renderBase(hb *htmlbuilder.HTMLBuilder, rd *renderData, title, 
 	hb.WriteElementOpen("meta", "charset", "utf-8")
 	hb.WriteElementOpen("meta", "name", "viewport", "content", "width=device-width,initial-scale=1")
 	// Meta description
-	if desc := cmp.Or(rd.Description, rd.Blog.LongDescription, rd.Blog.Description); desc != "" {
-		hb.WriteElementOpen("meta", "name", "description", "content", a.renderTextSafe(desc))
+	settings := rd.Blog.blogSettings()
+	if form, ok := rd.Data.(*settingsRenderData); ok {
+		form.settings = settings
+	}
+	if desc := rd.Description; desc != "" {
+		if !rd.descriptionIsText {
+			desc = a.renderTextSafe(desc)
+		}
+		hb.WriteElementOpen("meta", "name", "description", "content", desc)
+	} else if raw := cmp.Or(settings.longDescription, settings.description); raw != "" {
+		hb.WriteElementOpen("meta", "name", "description", "content", rd.Blog.renderCache.metaDescription.get(raw, a.renderTextSafe))
 	}
 	// CSS (inlined to eliminate render-blocking request; covered by CSP style-src hash)
 	if af := a.namedAsset("css/styles.css"); af != nil {
 		hb.WriteElementOpen("style")
-		hb.WriteUnescaped(string(af.body))
+		_, _ = hb.Write(af.body)
 		hb.WriteElementClose("style")
 	} else {
 		hb.WriteElementOpen("link", "rel", "stylesheet", "href", a.assetFileName("css/styles.css"))
@@ -48,7 +58,7 @@ func (a *goBlog) renderBase(hb *htmlbuilder.HTMLBuilder, rd *renderData, title, 
 	if rd.LoggedIn() {
 		if af := a.namedAsset("css/admin.css"); af != nil {
 			hb.WriteElementOpen("style")
-			hb.WriteUnescaped(string(af.body))
+			_, _ = hb.Write(af.body)
 			hb.WriteElementClose("style")
 		} else {
 			hb.WriteElementOpen("link", "rel", "stylesheet", "href", a.assetFileName("css/admin.css"))
@@ -59,11 +69,11 @@ func (a *goBlog) renderBase(hb *htmlbuilder.HTMLBuilder, rd *renderData, title, 
 		hb.WriteElementOpen("link", "rel", "canonical", "href", rd.Canonical)
 	}
 	// OpenGraph basics
-	renderedBlogTitle := a.renderedBlogTitle(rd.Blog)
+	rd.renderedBlogTitle = settings.renderedTitle
 	if rd.Canonical != "" {
 		hb.WriteElementOpen("meta", "property", "og:url", "content", rd.Canonical)
 	}
-	hb.WriteElementOpen("meta", "property", "og:site_name", "content", renderedBlogTitle)
+	hb.WriteElementOpen("meta", "property", "og:site_name", "content", rd.renderedBlogTitle)
 	ogType := "website"
 	if _, isPost := rd.Data.(*post); isPost && !rd.IsHome {
 		ogType = "article"
@@ -73,8 +83,32 @@ func (a *goBlog) renderBase(hb *htmlbuilder.HTMLBuilder, rd *renderData, title, 
 	if title != nil {
 		title(hb)
 	} else {
-		a.renderTitleTag(hb, rd.Blog, "")
+		rd.renderTitleTag(hb, "")
 	}
+	a.renderHeadLinks(hb, rd)
+	a.renderHeader(hb, rd, settings)
+	if main != nil {
+		main(hb)
+	}
+	a.renderFooter(hb, rd)
+	if rd.EasterEgg {
+		hb.WriteElementOpen("script", "src", a.assetFileName("js/easteregg.js"), "integrity", a.assetFileHash("js/easteregg.js"), "defer", "")
+		hb.WriteElementClose("script")
+	}
+	hb.WriteElementClose("html")
+}
+
+func (a *goBlog) renderHeadLinks(out *htmlbuilder.HTMLBuilder, rd *renderData) {
+	renderedBlogTitle := rd.renderedBlogTitle
+	// Only the title and profile image can change after startup.
+	hash := a.profileImageHash()
+	if cached := rd.Blog.renderCache.headLinks.Load(); cached != nil && cached.title == renderedBlogTitle && cached.imageHash == hash {
+		out.WriteUnescaped(cached.html)
+		return
+	}
+	links := builderpool.Get()
+	defer builderpool.Put(links)
+	hb := htmlbuilder.NewHTMLBuilder(links)
 	// Feeds
 	hb.WriteElementOpen("link", "rel", "alternate", "type", "application/rss+xml", "title", fmt.Sprintf("RSS (%s)", renderedBlogTitle), "href", a.getFullAddress(rd.Blog.Path+".rss"))
 	hb.WriteElementOpen("link", "rel", "alternate", "type", "application/atom+xml", "title", fmt.Sprintf("ATOM (%s)", renderedBlogTitle), "href", a.getFullAddress(rd.Blog.Path+".atom"))
@@ -108,15 +142,40 @@ func (a *goBlog) renderBase(hb *htmlbuilder.HTMLBuilder, rd *renderData, title, 
 		hb.WriteElementOpen("link", "rel", "search", "type", "application/opensearchdescription+xml", "href", os, "title", renderedBlogTitle)
 	}
 	// Favicons
-	hb.WriteElementOpen("link", "rel", "icon", "type", contenttype.JPEG, "href", a.profileImagePath(profileImageFormatJPEG, 192), "sizes", "192x192")
-	hb.WriteElementOpen("link", "rel", "icon", "type", contenttype.JPEG, "href", a.profileImagePath(profileImageFormatJPEG, 256), "sizes", "256x256")
-	hb.WriteElementOpen("link", "rel", "icon", "type", contenttype.JPEG, "href", a.profileImagePath(profileImageFormatJPEG, 512), "sizes", "512x512")
-	hb.WriteElementOpen("link", "rel", "apple-touch-icon", "href", a.profileImagePath(profileImageFormatPNG, 180))
-	// Announcement
-	if ann := rd.Blog.Announcement; ann != nil && ann.Text != "" {
-		hb.WriteElementOpen("div", "id", "announcement", "data-nosnippet", "")
-		_ = a.renderMarkdownToWriter(hb, ann.Text)
-		hb.WriteElementClose("div")
+	hb.WriteElementOpen("link", "rel", "icon", "type", contenttype.JPEG, "href", profileImagePathForHash(profileImageFormatJPEG, 192, hash), "sizes", "192x192")
+	hb.WriteElementOpen("link", "rel", "icon", "type", contenttype.JPEG, "href", profileImagePathForHash(profileImageFormatJPEG, 256, hash), "sizes", "256x256")
+	hb.WriteElementOpen("link", "rel", "icon", "type", contenttype.JPEG, "href", profileImagePathForHash(profileImageFormatJPEG, 512, hash), "sizes", "512x512")
+	hb.WriteElementOpen("link", "rel", "apple-touch-icon", "href", profileImagePathForHash(profileImageFormatPNG, 180, hash))
+	rd.Blog.renderCache.headLinks.Store(&renderedHeadLinks{title: renderedBlogTitle, imageHash: hash, html: links.String()})
+	out.WriteUnescaped(links.String())
+}
+
+func (a *goBlog) renderAnnouncement(source string) string {
+	buf := builderpool.Get()
+	defer builderpool.Put(buf)
+	hb := htmlbuilder.NewHTMLBuilder(buf)
+	hb.WriteElementOpen("div", "id", "announcement", "data-nosnippet", "")
+	start := buf.Len()
+	if err := a.safeMarkdownRender(func() error {
+		a.initMarkdown()
+		return a.announcementRenderer.RenderStringSource(hb, source, a.mdParser.ParseStringSource(source))
+	}); err != nil {
+		a.error("Error while rendering announcement", "err", err)
+		return ""
+	}
+	// Images are unsupported, so intentionally keep the empty-banner check
+	// simple: handle empty output and a single paragraph left by a skipped image.
+	if content := strings.TrimSpace(buf.String()[start:]); content == "" || content == "<p></p>" {
+		return ""
+	}
+	hb.WriteElementClose("div")
+	return buf.String()
+}
+
+func (a *goBlog) renderHeader(hb *htmlbuilder.HTMLBuilder, rd *renderData, settings *blogSettings) {
+	renderedBlogTitle := rd.renderedBlogTitle
+	if settings.announcement.text != "" {
+		hb.WriteUnescaped(settings.announcement.text)
 	}
 	// Skip to content link (visually hidden until focused)
 	if a.ts != nil {
@@ -146,9 +205,9 @@ func (a *goBlog) renderBase(hb *htmlbuilder.HTMLBuilder, rd *renderData, title, 
 	hb.WriteTextElement("a", renderedBlogTitle, "href", rd.Blog.getRelativePath("/"), "rel", "home", "title", renderedBlogTitle, "translate", "no")
 	hb.WriteElementClose(siteTitleTag)
 	// Blog description
-	if rd.Blog.Description != "" {
+	if settings.description != "" {
 		hb.WriteElementOpen("p")
-		hb.WriteTextElement("i", rd.Blog.Description)
+		hb.WriteTextElement("i", settings.description)
 		hb.WriteElementClose("p")
 	}
 	hb.WriteElementClose("div")
@@ -157,18 +216,6 @@ func (a *goBlog) renderBase(hb *htmlbuilder.HTMLBuilder, rd *renderData, title, 
 	// Skip-link target (focusable anchor before main content)
 	hb.WriteElementOpen("a", "id", "main-content", "tabindex", "-1")
 	hb.WriteElementClose("a")
-	// Main
-	if main != nil {
-		main(hb)
-	}
-	// Footer
-	a.renderFooter(hb, rd)
-	// Easter egg
-	if rd.EasterEgg {
-		hb.WriteElementOpen("script", "src", a.assetFileName("js/easteregg.js"), "integrity", a.assetFileHash("js/easteregg.js"), "defer", "")
-		hb.WriteElementClose("script")
-	}
-	hb.WriteElementClose("html")
 }
 
 func (a *goBlog) renderHeaderMenu(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
@@ -219,7 +266,7 @@ func (a *goBlog) renderError(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, title)
+			rd.renderTitleTag(hb, title)
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteTextElement("h1", title)
@@ -243,7 +290,7 @@ func (a *goBlog) renderLogin(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "login"))
+			rd.renderTitleTag(hb, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "login"))
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -306,7 +353,7 @@ func (a *goBlog) renderSearch(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, renderedSearchTitle)
+			rd.renderTitleTag(hb, renderedSearchTitle)
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -342,7 +389,7 @@ func (a *goBlog) renderComment(h *htmlbuilder.HTMLBuilder, rd *renderData) {
 	a.renderBase(
 		h, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, title)
+			rd.renderTitleTag(hb, title)
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main", "class", "h-entry")
@@ -403,7 +450,7 @@ func (a *goBlog) renderIndex(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
 			// Title
-			a.renderTitleTag(hb, rd.Blog, renderedIndexTitle)
+			rd.renderTitleTag(hb, renderedIndexTitle)
 			// Feeds
 			feedTitle := ""
 			if renderedIndexTitle != "" {
@@ -424,7 +471,7 @@ func (a *goBlog) renderIndex(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 				titleOrDesc = true
 				hb.WriteTextElement("h1", renderedIndexTitle, "class", "p-name")
 			} else {
-				hb.WriteElement("data", "class", "p-name", "value", a.renderedBlogTitle(rd.Blog))
+				hb.WriteElement("data", "class", "p-name", "value", rd.renderedBlogTitle)
 			}
 			// Description
 			if id.description != "" {
@@ -462,7 +509,7 @@ func (a *goBlog) renderBlogStats(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, renderedTitle)
+			rd.renderTitleTag(hb, renderedTitle)
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -605,7 +652,7 @@ func (a *goBlog) renderGeoMap(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, title)
+			rd.renderTitleTag(hb, title)
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -640,7 +687,7 @@ func (a *goBlog) renderBlogroll(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, renderedTitle)
+			rd.renderTitleTag(hb, renderedTitle)
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -714,7 +761,7 @@ func (a *goBlog) renderContact(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, renderedTitle)
+			rd.renderTitleTag(hb, renderedTitle)
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -751,7 +798,7 @@ func (a *goBlog) renderContactSent(hb *htmlbuilder.HTMLBuilder, rd *renderData) 
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "messagesent"))
+			rd.renderTitleTag(hb, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "messagesent"))
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -777,7 +824,7 @@ func (a *goBlog) renderCaptcha(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, title)
+			rd.renderTitleTag(hb, title)
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -818,7 +865,7 @@ func (a *goBlog) renderTaxonomy(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, renderedTitle)
+			rd.renderTitleTag(hb, renderedTitle)
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -852,19 +899,21 @@ func (a *goBlog) renderPost(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	if !ok {
 		return
 	}
+	title, summary := a.postTitleAndSummary(p, rd.Description == "")
 	if rd.Description == "" {
-		rd.Description = a.postSummary(p)
+		rd.Description = summary
+		rd.descriptionIsText = p.firstParameter("summary") == ""
 	}
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, a.titleOrFallback(p))
+			rd.renderTitleTag(hb, title)
 			if p.hasFencedCodeBlock() {
 				hb.WriteElementOpen("link", "rel", "stylesheet", "href", a.assetFileName("css/chroma.css"))
 			}
 			a.renderPostHeadMeta(hb, p)
-			a.renderPostOpenGraphMeta(hb, rd, p, true)
-			a.renderPostJSONLD(hb, rd, p)
+			a.renderPostOpenGraphMeta(hb, rd, p, title, true)
+			a.renderPostJSONLD(hb, rd, p, title)
 			a.renderPostHreflang(hb, p)
 			if su := a.shortPostURL(p); su != "" {
 				hb.WriteElementOpen("link", "rel", "shortlink", "href", su)
@@ -884,13 +933,13 @@ func (a *goBlog) renderPost(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 			// Start article
 			hb.WriteElementOpen("article")
 			// Title
-			a.renderPostTitle(hb, p)
+			a.renderPostTitle(hb, p, title)
 			// Post meta
 			a.renderPostMeta(hb, p, rd.Blog, "post")
 			// Post actions
 			hb.WriteElementOpen("div", "class", "actions")
 			// Share button
-			a.renderShareButton(hb, p, rd.Blog)
+			a.renderShareButton(hb, p, rd.Blog, title)
 			// Translate button
 			a.renderTranslateButton(hb, p, rd.Blog)
 			// Speak button
@@ -988,10 +1037,10 @@ func (a *goBlog) renderStaticHome(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, "")
+			rd.renderTitleTag(hb, "")
 			a.renderPostHeadMeta(hb, p)
-			a.renderPostOpenGraphMeta(hb, rd, p, false)
-			a.renderPostJSONLD(hb, rd, p)
+			a.renderPostOpenGraphMeta(hb, rd, p, "", false)
+			a.renderPostJSONLD(hb, rd, p, "")
 			a.renderPostHreflang(hb, p)
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
@@ -1031,7 +1080,7 @@ func (a *goBlog) renderOAuthAuthorize(hb *htmlbuilder.HTMLBuilder, rd *renderDat
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "authorization"))
+			rd.renderTitleTag(hb, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "authorization"))
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -1079,7 +1128,7 @@ func (a *goBlog) renderEditorFiles(hb *htmlbuilder.HTMLBuilder, rd *renderData) 
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "mediafiles"))
+			rd.renderTitleTag(hb, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "mediafiles"))
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -1161,7 +1210,7 @@ func (a *goBlog) renderEditorLinks(hb *htmlbuilder.HTMLBuilder, rd *renderData) 
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "externallinks"))
+			rd.renderTitleTag(hb, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "externallinks"))
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -1206,7 +1255,7 @@ func (a *goBlog) renderEditorLinkDomain(hb *htmlbuilder.HTMLBuilder, rd *renderD
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, eld.domain)
+			rd.renderTitleTag(hb, eld.domain)
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -1241,7 +1290,7 @@ func (a *goBlog) renderNotificationsAdmin(hb *htmlbuilder.HTMLBuilder, rd *rende
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "notifications"))
+			rd.renderTitleTag(hb, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "notifications"))
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -1288,7 +1337,7 @@ func (a *goBlog) renderCommentsAdmin(hb *htmlbuilder.HTMLBuilder, rd *renderData
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "comments"))
+			rd.renderTitleTag(hb, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "comments"))
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -1348,7 +1397,7 @@ func (a *goBlog) renderWebmentionAdmin(hb *htmlbuilder.HTMLBuilder, rd *renderDa
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "webmentions"))
+			rd.renderTitleTag(hb, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "webmentions"))
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -1460,7 +1509,7 @@ func (a *goBlog) renderEditor(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "editor"))
+			rd.renderTitleTag(hb, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "editor"))
 			// Chroma CSS
 			hb.WriteElementOpen("link", "rel", "stylesheet", "href", a.assetFileName("css/chroma.css"))
 		},
@@ -1594,9 +1643,7 @@ func (a *goBlog) renderEditor(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 
 type settingsRenderData struct {
 	blog                        string
-	blogTitle                   string
-	blogDescription             string
-	blogLongDescription         string
+	settings                    *blogSettings
 	sections                    []*configSection
 	defaultSection              string
 	hideOldContentWarning       bool
@@ -1640,7 +1687,7 @@ func (a *goBlog) renderSettings(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "settings"))
+			rd.renderTitleTag(hb, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "settings"))
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -1706,7 +1753,7 @@ func (a *goBlog) renderConnectedApps(hb *htmlbuilder.HTMLBuilder, rd *renderData
 	apps := rd.Data.([]connectedApp)
 	title := a.ts.GetTemplateStringVariant(rd.Blog.Lang, "connectedapps")
 	a.renderBase(hb, rd, func(hb *htmlbuilder.HTMLBuilder) {
-		a.renderTitleTag(hb, rd.Blog, title)
+		rd.renderTitleTag(hb, title)
 	}, func(hb *htmlbuilder.HTMLBuilder) {
 		hb.WriteElementOpen("main")
 		hb.WriteTextElement("h1", title)
@@ -1769,7 +1816,7 @@ func (a *goBlog) renderActivityPubFollowers(hb *htmlbuilder.HTMLBuilder, rd *ren
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "apfollowers"))
+			rd.renderTitleTag(hb, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "apfollowers"))
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -1795,7 +1842,7 @@ func (a *goBlog) renderActivityPubRemoteFollow(hb *htmlbuilder.HTMLBuilder, rd *
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "followusingactivitypub"))
+			rd.renderTitleTag(hb, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "followusingactivitypub"))
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -1823,7 +1870,7 @@ func (a *goBlog) renderCommentEditor(h *htmlbuilder.HTMLBuilder, rd *renderData)
 	a.renderBase(
 		h, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, title)
+			rd.renderTitleTag(hb, title)
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")

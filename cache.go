@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/samber/go-singleflightx"
@@ -42,9 +44,12 @@ const (
 	cdnCacheableAsset                = "public-asset"
 )
 
+type cacheGeneration = singleflightx.Group[string, *cacheItem]
+
 type cache struct {
-	g singleflightx.Group[string, *cacheItem]
-	c *c.Cache[string, *cacheItem]
+	generation atomic.Pointer[cacheGeneration]
+	saveMu     sync.Mutex
+	c          *c.Cache[string, *cacheItem]
 }
 
 func (a *goBlog) initCache() {
@@ -55,6 +60,7 @@ func (a *goBlog) initCache() {
 		a.cache = &cache{
 			c: c.New[string, *cacheItem](time.Minute, 40*bodylimit.MB),
 		}
+		a.cache.generation.Store(new(cacheGeneration))
 	})
 }
 
@@ -87,8 +93,9 @@ func (a *goBlog) CacheMiddleware(next http.Handler) http.Handler {
 		}
 
 		key := generateCacheKey(r)
-		ci, _, _ := a.cache.g.Do(key, func() (*cacheItem, error) {
-			return a.cache.getOrCreateCache(key, next, r), nil
+		generation := a.cache.generation.Load()
+		ci, _, _ := generation.Do(key, func() (*cacheItem, error) {
+			return a.cache.getOrCreateCache(generation, key, next, r), nil
 		})
 
 		a.serveCachedResponse(w, r, ci)
@@ -217,7 +224,7 @@ func (a *goBlog) serveCachedResponse(w http.ResponseWriter, r *http.Request, ci 
 	_, _ = w.Write(body)
 }
 
-func (c *cache) getOrCreateCache(key string, next http.Handler, r *http.Request) *cacheItem {
+func (c *cache) getOrCreateCache(generation *cacheGeneration, key string, next http.Handler, r *http.Request) *cacheItem {
 	if rItem, ok := c.c.Get(key); ok {
 		return rItem
 	}
@@ -238,7 +245,7 @@ func (c *cache) getOrCreateCache(key string, next http.Handler, r *http.Request)
 	removeProblematicHeaders(item.header)
 
 	if canStoreResponse(item.header) {
-		c.saveCache(key, item)
+		c.saveCache(generation, key, item)
 	}
 
 	return item
@@ -327,7 +334,7 @@ func canStoreResponse(header http.Header) bool {
 	return true
 }
 
-func (c *cache) saveCache(key string, item *cacheItem) {
+func (c *cache) saveCache(generation *cacheGeneration, key string, item *cacheItem) {
 	ttl := 6 * time.Hour
 	if item.expiration > 0 {
 		ttl = time.Duration(item.expiration) * time.Second
@@ -337,14 +344,23 @@ func (c *cache) saveCache(key string, item *cacheItem) {
 		item.gzip, _ = httpcompress.Encode("gzip", item.body)
 		item.zstd, _ = httpcompress.Encode("zstd", item.body)
 	}
-	c.c.Set(key, item, ttl, item.cost())
+	cost := item.cost()
+	c.saveMu.Lock()
+	defer c.saveMu.Unlock()
+	if generation == c.generation.Load() {
+		c.c.Set(key, item, ttl, cost)
+	}
 }
 
 func (c *cache) purge() {
 	if c == nil || c.c == nil {
 		return
 	}
+	c.saveMu.Lock()
+	defer c.saveMu.Unlock()
 	c.c.Clear()
+	// New requests must neither join nor cache renders from before the purge.
+	c.generation.Store(new(cacheGeneration))
 }
 
 func (a *goBlog) defaultCacheExpiration() int {

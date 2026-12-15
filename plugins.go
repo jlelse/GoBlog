@@ -610,9 +610,9 @@ func (b *configBlog) GetLanguage() string {
 }
 
 func (b *configBlog) GetTitle() string {
-	return b.Title
+	return b.blogSettings().title
 }
 
 func (b *configBlog) GetDescription() string {
-	return b.Description
+	return b.blogSettings().description
 }

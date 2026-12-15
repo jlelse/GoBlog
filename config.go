@@ -109,7 +109,7 @@ type configBlog struct {
 	Comments        *configComments           `mapstructure:"comments"`
 	Map             *configGeoMap             `mapstructure:"map"`
 	Contact         *configContact            `mapstructure:"contact"`
-	Announcement    *configAnnouncement       `mapstructure:"announcement"`
+	Announcement    *configAnnouncement       `mapstructure:"announcement"` // Deprecated: imported into blog settings on first start.
 	Atproto         *configAtproto            `mapstructure:"atproto"`
 	// Configs read from database
 	hideOldContentWarning bool
@@ -124,13 +124,11 @@ type configBlog struct {
 	allowedReactions      atomic.Pointer[reactionOptions]
 	activeMenus           atomic.Pointer[map[string]*configMenu]
 	menusMu               sync.Mutex
-	renderedTitleMu       sync.RWMutex
-	renderedTitleRaw      string
-	renderedTitleValue    string
+	activeSettings        atomic.Pointer[blogSettings]
+	blogSettingsMu        sync.Mutex
+	renderCache           blogRenderCache
 	// Original config values (for deprecation detection)
-	configTitle       string
-	configDescription string
-	configMenus       bool
+	configMenus bool
 	// Editor state WebSockets
 	esws sync.Map
 	esm  sync.Mutex
@@ -152,8 +150,9 @@ type configTaxonomy struct {
 }
 
 type configMenu struct {
-	Items []*configMenuItem `mapstructure:"items"`
-	links []configMenuItem
+	Items     []*configMenuItem `mapstructure:"items"`
+	links     []configMenuItem
+	linksHTML string
 }
 
 type configMenuItem struct {
@@ -628,23 +627,11 @@ func (a *goBlog) initConfig(logging bool) error {
 		if br := bc.Blogroll; br != nil && br.Enabled && br.Opml == "" {
 			br.Enabled = false
 		}
-		// Save original config values for deprecation detection, then load/migrate blog title and description
-		bc.configTitle = bc.Title
-		bc.configDescription = bc.Description
 		bc.configMenus = bc.Menus != nil
 		if err = a.loadMenus(blog, bc); err != nil {
 			return err
 		}
-		// Blog title
-		if err = a.migrateStringSetting(settingNameWithBlog(blog, blogTitleSetting), &bc.Title); err != nil {
-			return err
-		}
-		// Blog description
-		if err = a.migrateStringSetting(settingNameWithBlog(blog, blogDescriptionSetting), &bc.Description); err != nil {
-			return err
-		}
-		// Blog long description
-		if err = a.migrateStringSetting(settingNameWithBlog(blog, blogLongDescriptionSetting), &bc.LongDescription); err != nil {
+		if err = a.loadBlogSettings(blog, bc); err != nil {
 			return err
 		}
 		// Blog reactions
@@ -789,26 +776,6 @@ func (a *goBlog) getBlog(r *http.Request) (string, *configBlog) {
 
 func (a *goBlog) getBlogFromPost(p *post) *configBlog {
 	return a.cfg.Blogs[cmp.Or(p.Blog, a.cfg.DefaultBlog)]
-}
-
-func (a *goBlog) renderedBlogTitle(bc *configBlog) string {
-	if bc == nil {
-		return ""
-	}
-	raw := bc.Title
-	bc.renderedTitleMu.RLock()
-	if bc.renderedTitleRaw == raw {
-		rendered := bc.renderedTitleValue
-		bc.renderedTitleMu.RUnlock()
-		return rendered
-	}
-	bc.renderedTitleMu.RUnlock()
-	rendered := a.renderMdTitle(raw)
-	bc.renderedTitleMu.Lock()
-	bc.renderedTitleRaw = raw
-	bc.renderedTitleValue = rendered
-	bc.renderedTitleMu.Unlock()
-	return rendered
 }
 
 func (a *goBlog) isLocalURL(urlStr string) bool {

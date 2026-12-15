@@ -22,7 +22,7 @@ func TestIndexFeed(t *testing.T) {
 	require.NoError(t, app.initConfig(false))
 	require.NoError(t, app.initTemplateStrings())
 	blog := app.cfg.Blogs["default"]
-	blog.Title = "Field notes"
+	app.publishBlogSettings(blog, blogSettings{title: "Field notes"})
 	blog.Taxonomies = []*configTaxonomy{{Name: "series"}, {Name: "tags"}}
 	p := &post{Blog: "default", Path: "/walk", Content: "Along the canal.",
 		Parameters: map[string][]string{"tags": {"Walking", "Autumn"}, "series": {"Notebooks"}}}

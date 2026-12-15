@@ -35,6 +35,14 @@ type assetFile struct {
 }
 
 func (a *goBlog) initTemplateAssets() error {
+	a.pageMinifier = minify.NewPage(func(css []byte) bool {
+		for _, name := range []string{"css/styles.css", "css/admin.css"} {
+			if af := a.namedAsset(name); af != nil && bytes.Equal(css, af.body) {
+				return true
+			}
+		}
+		return false
+	})
 	a.assetFileNames = map[string]string{}
 	a.assetFiles = map[string]*assetFile{}
 	a.assetPathSet = map[string]bool{}

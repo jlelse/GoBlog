@@ -347,6 +347,5 @@ blogs:
       emailFrom: blog@example.com # Email sender
       emailTo: mail@example.com # Email recipient
       emailSubject: "New contact message" # (Optional) Email subject
-    # Announcement
-    announcement:
-      text: This is an **announcement**! # Can be markdown with links etc.
+    # Configure the announcement banner in Settings → Blog.
+    # The deprecated announcement.text value is imported only on the first start for this blog.

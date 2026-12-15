@@ -229,10 +229,13 @@ func (a *goBlog) profileImageOriginalURL() string {
 }
 
 func (a *goBlog) profileImagePath(format profileImageFormat, size int) string {
-	if !a.hasProfileImage() {
+	return profileImagePathForHash(format, size, a.profileImageHash())
+}
+
+func profileImagePathForHash(format profileImageFormat, size int, hash string) string {
+	if hash == profileImageNoImageHash {
 		return profileImagePath + "." + string(format)
 	}
-	hash := a.profileImageHash()
 	if size != 0 {
 		return profileImagePath + "." + string(format) + "?s=" + strconv.Itoa(size) + "&v=" + hash
 	}

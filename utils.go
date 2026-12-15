@@ -486,8 +486,18 @@ func loStringNotEmpty(s string, _ int) bool {
 }
 
 func truncateStringWithEllipsis(s string, l int) string {
-	if tr := []rune(s); len(tr) > l && l > 3 {
-		return string(tr[0:l-3]) + "…"
+	if l <= 3 || len(s) <= l {
+		return s
+	}
+	count, cut := 0, 0
+	for i := range s {
+		if count == l-3 {
+			cut = i
+		}
+		if count == l {
+			return s[:cut] + "…"
+		}
+		count++
 	}
 	return s
 }

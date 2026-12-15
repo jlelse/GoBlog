@@ -5,11 +5,13 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
+	"go.goblog.app/app/pkgs/htmlbuilder"
 )
 
 func TestSettingsConnectedApps(t *testing.T) {
@@ -111,6 +113,142 @@ func Test_booleanSettingHandlers(t *testing.T) {
 
 	// Should have updated the setting
 	require.True(t, bc.hideOldContentWarning)
+}
+
+func TestSettingsAnnouncement(t *testing.T) {
+	cfg := createDefaultTestConfig(t)
+	cfg.DefaultBlog = "en"
+	cfg.Blogs = map[string]*configBlog{"en": createDefaultBlog(), "de": createDefaultBlog()}
+	bc := cfg.Blogs["en"]
+	bc.Path = "/blog"
+	bc.Announcement = &configAnnouncement{Text: "**Welcome** & [news](/news)"}
+	app := &goBlog{cfg: cfg}
+	require.NoError(t, app.initConfig(false))
+	require.NoError(t, app.initTemplateStrings())
+	router := chi.NewRouter()
+	router.Route("/blog/settings", app.blogSettingsRouter(bc))
+	page := func() *goquery.Document {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/blog/settings", nil)
+		setLoggedIn(req, true)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		doc, err := goquery.NewDocumentFromReader(rec.Body)
+		require.NoError(t, err)
+		return doc
+	}
+	update := func(text string) {
+		t.Helper()
+		form := url.Values{blogTitleSetting: {bc.blogSettings().title}, blogAnnouncementSetting: {text}}
+		req := httptest.NewRequest(http.MethodPost, "/blog/settings/blog", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		setLoggedIn(req, true)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusFound, rec.Code)
+		require.Equal(t, "/blog/settings", rec.Header().Get("Location"))
+	}
+	reload := func(blog string) string {
+		t.Helper()
+		fresh := &configBlog{Announcement: &configAnnouncement{Text: "Ignored"}}
+		require.NoError(t, app.loadBlogSettings(blog, fresh))
+		return fresh.blogSettings().announcement.source
+	}
+
+	doc := page()
+	require.Equal(t, bc.Announcement.Text, doc.Find(`textarea[name="blogannouncement"]`).Text())
+	require.Contains(t, doc.Text(), "deprecated announcement")
+	require.Equal(t, "Welcome", doc.Find("#announcement strong").Text())
+	update("**Changed**")
+	require.Equal(t, "Changed", page().Find("#announcement strong").Text())
+	require.Equal(t, "**Changed**", reload("en"))
+	require.Empty(t, reload("de"))
+	for _, source := range []string{"[unused]: /link", "![Photo](/photo.jpg)"} {
+		update(source)
+		doc := page()
+		require.Empty(t, doc.Find("#announcement").Nodes, source)
+		require.Equal(t, source, doc.Find(`textarea[name="blogannouncement"]`).Text())
+	}
+	update("")
+	require.Empty(t, page().Find("#announcement").Nodes)
+	require.Empty(t, reload("en"))
+}
+
+func TestConcurrentBlogSettingsUpdates(t *testing.T) {
+	app := &goBlog{cfg: createDefaultTestConfig(t)}
+	require.NoError(t, app.initConfig(false))
+	require.NoError(t, app.initTemplateStrings())
+	blog := app.cfg.DefaultBlog
+	bc := app.cfg.Blogs[blog]
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range 10 {
+			rec := httptest.NewRecorder()
+			app.render(rec, httptest.NewRequest(http.MethodGet, "/", nil), func(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
+				app.renderBase(hb, rd, nil, nil)
+			}, &renderData{Blog: bc})
+			doc, err := goquery.NewDocumentFromReader(rec.Body)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if banner := strings.TrimSpace(doc.Find("#announcement").Text()); banner != "" {
+				if doc.Find(".site-title").Text() != banner || doc.Find(".header-text i").Text() != banner ||
+					doc.Find(`meta[name="description"]`).AttrOr("content", "") != banner {
+					t.Error("rendered mixed blog settings")
+				}
+			}
+		}
+	})
+	for _, value := range []string{"First", "Second", "Third"} {
+		wg.Go(func() {
+			form := url.Values{blogTitleSetting: {value}, blogDescriptionSetting: {value}, blogLongDescriptionSetting: {value}, blogAnnouncementSetting: {value}}
+			req := httptest.NewRequest(http.MethodPost, "/settings/blog", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rec := httptest.NewRecorder()
+			app.settingsUpdateBlog(rec, req)
+			if rec.Code != http.StatusFound {
+				t.Errorf("update %q returned %d", value, rec.Code)
+			}
+		})
+	}
+	wg.Wait()
+	saved, err := app.getSettingValue(settingNameWithBlog(blog, blogAnnouncementSetting))
+	require.NoError(t, err)
+	settings := bc.blogSettings()
+	require.Equal(t, saved, settings.announcement.source)
+	require.Equal(t, saved, settings.title)
+}
+
+func TestBlogSettingsRollback(t *testing.T) {
+	app := &goBlog{cfg: createDefaultTestConfig(t)}
+	require.NoError(t, app.initConfig(false))
+	require.NoError(t, app.initTemplateStrings())
+	blog := app.cfg.DefaultBlog
+	bc := app.cfg.Blogs[blog]
+	before := bc.blogSettings()
+	_, err := app.db.Exec(`create trigger reject_announcement before update on settings
+		when new.value = 'Rejected banner' begin select raise(fail, 'announcement failed'); end`)
+	require.NoError(t, err)
+	form := url.Values{
+		blogTitleSetting: {"Changed"}, blogDescriptionSetting: {"Changed description"},
+		blogLongDescriptionSetting: {"Changed long description"}, blogAnnouncementSetting: {"Rejected banner"},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/settings/blog", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	app.settingsUpdateBlog(rec, req)
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	require.Same(t, before, bc.blogSettings())
+	for key, expected := range map[string]string{
+		blogTitleSetting: before.title, blogDescriptionSetting: before.description,
+		blogLongDescriptionSetting: before.longDescription, blogAnnouncementSetting: before.announcement.source,
+	} {
+		value, err := app.getSettingValue(settingNameWithBlog(blog, key))
+		require.NoError(t, err)
+		require.Equal(t, expected, value, key)
+	}
 }
 
 func TestSettingsMenus(t *testing.T) {
@@ -230,10 +368,8 @@ func Test_settingsUpdateBlog(t *testing.T) {
 	bc := app.cfg.Blogs[blog]
 
 	// Set initial values
-	bc.Title = "Initial Title"
-	bc.Description = "Initial Description"
-	_ = app.setBlogTitle(blog, bc.Title)
-	_ = app.setBlogDescription(blog, bc.Description)
+	require.NoError(t, app.saveBlogSettings(t.Context(), blog, blogSettings{title: "Initial Title", description: "Initial Description"}, false))
+	before := bc.blogSettings()
 
 	// Simulate request to update blog settings
 	req := httptest.NewRequest("POST", "/settings/blog", strings.NewReader("blogtitle=New+Title&blogdescription=New+Description"))
@@ -247,8 +383,11 @@ func Test_settingsUpdateBlog(t *testing.T) {
 	require.Equal(t, "/settings", rr.Header().Get("Location"))
 
 	// Should have updated the settings
-	require.Equal(t, "New Title", bc.Title)
-	require.Equal(t, "New Description", bc.Description)
+	after := bc.blogSettings()
+	require.Equal(t, "New Title", after.title)
+	require.Equal(t, "New Description", after.description)
+	require.Equal(t, "Initial Title", before.title)
+	require.Equal(t, "Initial Description", before.description)
 
 	// Verify database values
 	dbTitle, err := app.getBlogTitle(blog)
@@ -290,10 +429,7 @@ func Test_settingsUpdateBlog_EmptyDescription(t *testing.T) {
 	bc := app.cfg.Blogs[blog]
 
 	// Set initial values
-	bc.Title = "Initial Title"
-	bc.Description = "Initial Description"
-	_ = app.setBlogTitle(blog, bc.Title)
-	_ = app.setBlogDescription(blog, bc.Description)
+	require.NoError(t, app.saveBlogSettings(t.Context(), blog, blogSettings{title: "Initial Title", description: "Initial Description"}, false))
 
 	// Simulate request with empty description (should be allowed)
 	req := httptest.NewRequest("POST", "/settings/blog", strings.NewReader("blogtitle=New+Title&blogdescription="))
@@ -306,8 +442,9 @@ func Test_settingsUpdateBlog_EmptyDescription(t *testing.T) {
 	require.Equal(t, 302, rr.Code)
 
 	// Should have updated the settings
-	require.Equal(t, "New Title", bc.Title)
-	require.Equal(t, "", bc.Description)
+	settings := bc.blogSettings()
+	require.Equal(t, "New Title", settings.title)
+	require.Empty(t, settings.description)
 }
 
 func Test_settingsUpdateUser(t *testing.T) {

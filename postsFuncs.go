@@ -127,18 +127,23 @@ func (a *goBlog) postSummary(p *post) (summary string) {
 	return
 }
 
-func (a *goBlog) fallbackTitle(p *post) string {
-	return truncateStringWithEllipsis(a.postSummary(p), 30)
+func (a *goBlog) postTitleAndSummary(p *post, needSummary bool) (title, summary string) {
+	title = p.RenderedTitle
+	if needSummary || title == "" {
+		summary = a.postSummary(p)
+	}
+	if title == "" {
+		title = truncateStringWithEllipsis(summary, 30)
+	}
+	return title, summary
 }
 
 func (a *goBlog) titleOrFallback(p *post) string {
 	if p == nil {
 		return ""
 	}
-	if p.RenderedTitle != "" {
-		return p.RenderedTitle
-	}
-	return a.fallbackTitle(p)
+	title, _ := a.postTitleAndSummary(p, false)
+	return title
 }
 
 func (a *goBlog) postTranslations(p *post) []*post {

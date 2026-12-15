@@ -18,6 +18,7 @@ import (
 	"github.com/nicholas-fedor/shoutrrr/pkg/router"
 	geojson "github.com/paulmach/go.geojson"
 	"github.com/samber/go-singleflightx"
+	"github.com/tdewolff/minify/v2"
 	"github.com/yuin/goldmark/v2/parser"
 	"github.com/yuin/goldmark/v2/renderer/html"
 	c "go.goblog.app/app/pkgs/cache"
@@ -41,6 +42,7 @@ type goBlog struct {
 	assetFileNames map[string]string
 	assetFiles     map[string]*assetFile
 	assetPathSet   map[string]bool
+	pageMinifier   *minify.M
 	// assetVersion is incremented whenever assets change, so caches that depend on
 	// them (like the CSP header) can invalidate.
 	assetVersion atomic.Uint64
@@ -86,6 +88,7 @@ type goBlog struct {
 	// Markdown
 	mdParser, titleMdParser     parser.Parser
 	mdRenderer, titleMdRenderer html.Renderer
+	announcementRenderer        html.Renderer
 	// Media
 	mediaStorageInit          sync.Once
 	mediaStorage              mediaStorage

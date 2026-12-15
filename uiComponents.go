@@ -40,7 +40,8 @@ func (a *goBlog) renderSummary(origHb *htmlbuilder.HTMLBuilder, rd *renderData, 
 	}, selectorBodyInner)
 	defer finish()
 	// Determine accessible name for article (used by screen readers)
-	articleLabel := a.titleOrFallback(p)
+	showFull := typ != photoSummary && a.showFull(p)
+	articleLabel, summary := a.postTitleAndSummary(p, !showFull)
 	// Start article
 	if p.RenderedTitle == "" && articleLabel != "" {
 		hb.WriteElementOpen("article", "class", "h-entry border-bottom", "aria-label", articleLabel)
@@ -68,7 +69,7 @@ func (a *goBlog) renderSummary(origHb *htmlbuilder.HTMLBuilder, rd *renderData, 
 	}
 	// Post meta
 	a.renderPostMeta(hb, p, bc, "summary")
-	if typ != photoSummary && a.showFull(p) {
+	if showFull {
 		// Show full content
 		a.postHTMLToWriter(hb, &postHTMLOptions{p: p})
 	} else {
@@ -76,7 +77,7 @@ func (a *goBlog) renderSummary(origHb *htmlbuilder.HTMLBuilder, rd *renderData, 
 		a.renderPostReplyContext(hb, p)
 		a.renderPostLikeContext(hb, p)
 		// Show summary
-		hb.WriteTextElement("p", a.postSummary(p), "class", "p-summary")
+		hb.WriteTextElement("p", summary, "class", "p-summary")
 	}
 	// Show link to full post
 	hb.WriteElementOpen("p")
@@ -262,7 +263,7 @@ func (a *goBlog) renderOldContentWarning(hb *htmlbuilder.HTMLBuilder, p *post, b
 	hb.WriteTextElement("strong", a.ts.GetTemplateStringVariant(b.Lang, "oldcontent"), "class", "p border-top border-bottom", "id", "oldcontentwarning")
 }
 
-func (a *goBlog) renderShareButton(hb *htmlbuilder.HTMLBuilder, p *post, b *configBlog) {
+func (a *goBlog) renderShareButton(hb *htmlbuilder.HTMLBuilder, p *post, b *configBlog, title string) {
 	if b == nil || b.hideShareButton || p == nil {
 		return
 	}
@@ -286,7 +287,7 @@ func (a *goBlog) renderShareButton(hb *htmlbuilder.HTMLBuilder, p *post, b *conf
 	hb.WriteElement("div", "id", "shareModalServices")
 	hb.WriteElementClose("dialog")
 	hb.WriteElementOpen("script", "type", contenttype.JSON, "id", "shareData")
-	_ = json.NewEncoder(hb).Encode(newShareData(a.titleOrFallback(p), a.fullPostURL(p)))
+	_ = json.NewEncoder(hb).Encode(newShareData(title, a.fullPostURL(p)))
 	hb.WriteElementClose("script")
 	hb.WriteElement("script", "defer", "", "src", a.assetFileName("js/share.js"), "integrity", a.assetFileHash("js/share.js"))
 }
@@ -415,13 +416,11 @@ func (a *goBlog) renderPostHeadMeta(hb *htmlbuilder.HTMLBuilder, p *post) {
 	}
 }
 
-func (a *goBlog) renderPostOpenGraphMeta(hb *htmlbuilder.HTMLBuilder, rd *renderData, p *post, article bool) {
+func (a *goBlog) renderPostOpenGraphMeta(hb *htmlbuilder.HTMLBuilder, rd *renderData, p *post, title string, article bool) {
 	if p == nil {
 		return
 	}
-	var title string
 	if article {
-		title = a.titleOrFallback(p)
 		hb.WriteElementOpen("meta", "property", "og:title", "content", title)
 		if rd.Description != "" {
 			hb.WriteElementOpen("meta", "property", "og:description", "content", rd.Description)
@@ -430,7 +429,7 @@ func (a *goBlog) renderPostOpenGraphMeta(hb *htmlbuilder.HTMLBuilder, rd *render
 	if images := a.photoLinks(p); len(images) != 0 {
 		hb.WriteElementOpen("meta", "property", "og:image", "content", a.absoluteMediaURL(a.mediaFallbackURL(images[0])))
 	} else if article && a.socialImagesEnabledForPost(p) {
-		imageURL := a.socialImageURL(p, title)
+		imageURL := a.socialImageURL(p, title, rd.renderedBlogTitle)
 		hb.WriteElementOpen("meta", "property", "og:image", "content", imageURL)
 		hb.WriteElementOpen("meta", "property", "og:image:width", "content", strconv.Itoa(socialimage.Width))
 		hb.WriteElementOpen("meta", "property", "og:image:height", "content", strconv.Itoa(socialimage.Height))
@@ -450,7 +449,7 @@ func (a *goBlog) renderPostOpenGraphMeta(hb *htmlbuilder.HTMLBuilder, rd *render
 	}
 }
 
-func (a *goBlog) renderPostJSONLD(hb *htmlbuilder.HTMLBuilder, rd *renderData, p *post) {
+func (a *goBlog) renderPostJSONLD(hb *htmlbuilder.HTMLBuilder, rd *renderData, p *post, title string) {
 	if p == nil {
 		return
 	}
@@ -460,11 +459,11 @@ func (a *goBlog) renderPostJSONLD(hb *htmlbuilder.HTMLBuilder, rd *renderData, p
 	}
 	if rd.IsHome {
 		ld.Type = "WebSite"
-		ld.Name = a.renderedBlogTitle(rd.Blog)
+		ld.Name = rd.renderedBlogTitle
 		ld.URL = a.getFullAddress(rd.Blog.getRelativePath(""))
 	} else {
 		ld.Type = "BlogPosting"
-		ld.Headline = a.titleOrFallback(p)
+		ld.Headline = title
 		ld.Description = rd.Description
 		if published := toLocalTime(p.Published); !published.IsZero() {
 			ld.DatePublished = published.Format(time.RFC3339)
@@ -489,7 +488,7 @@ func (a *goBlog) renderPostJSONLD(hb *htmlbuilder.HTMLBuilder, rd *renderData, p
 	hb.WriteElementOpen("script", "type", contenttype.LDJSON)
 	data, err := json.Marshal(&ld)
 	if err == nil {
-		hb.WriteUnescaped(string(data))
+		_, _ = hb.Write(data)
 	}
 	hb.WriteElementClose("script")
 }
@@ -552,11 +551,14 @@ func (a *goBlog) renderTorNotice(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	}
 }
 
-func (a *goBlog) renderTitleTag(hb *htmlbuilder.HTMLBuilder, blog *configBlog, optionalTitle string) {
+func (rd *renderData) renderTitleTag(hb *htmlbuilder.HTMLBuilder, optionalTitle string) {
+	hb.WriteElementOpen("title")
 	if optionalTitle != "" {
-		optionalTitle += " - "
+		hb.WriteEscaped(optionalTitle)
+		hb.WriteUnescaped(" - ")
 	}
-	hb.WriteTextElement("title", optionalTitle+a.renderedBlogTitle(blog))
+	hb.WriteEscaped(rd.renderedBlogTitle)
+	hb.WriteElementClose("title")
 }
 
 func (a *goBlog) renderPagination(hb *htmlbuilder.HTMLBuilder, blog *configBlog, p pagination) {
@@ -574,7 +576,7 @@ func (a *goBlog) renderPagination(hb *htmlbuilder.HTMLBuilder, blog *configBlog,
 	hb.WriteElementClose("nav")
 }
 
-func (a *goBlog) renderPostTitle(hb *htmlbuilder.HTMLBuilder, p *post) {
+func (a *goBlog) renderPostTitle(hb *htmlbuilder.HTMLBuilder, p *post, title string) {
 	if p == nil {
 		return
 	}
@@ -582,8 +584,8 @@ func (a *goBlog) renderPostTitle(hb *htmlbuilder.HTMLBuilder, p *post) {
 		hb.WriteTextElement("h1", p.RenderedTitle, "class", "p-name")
 		return
 	}
-	if fallback := a.fallbackTitle(p); fallback != "" {
-		hb.WriteTextElement("h1", fallback, "class", "visually-hidden", "aria-hidden", "true")
+	if title != "" {
+		hb.WriteTextElement("h1", title, "class", "visually-hidden", "aria-hidden", "true")
 	}
 }
 
@@ -921,11 +923,18 @@ func (a *goBlog) renderBlogSettings(hb *htmlbuilder.HTMLBuilder, rd *renderData,
 		hb.WriteEscaped(a.ts.GetTemplateStringVariant(rd.Blog.Lang, "deprecatedblogconfigwarning"))
 		hb.WriteElementsClose("b", "p")
 	}
+	if rd.Blog.Announcement != nil {
+		hb.WriteElementsOpen("p", "b")
+		hb.WriteEscaped(a.ts.GetTemplateStringVariant(rd.Blog.Lang, "deprecatedannouncementconfigwarning"))
+		hb.WriteElementsClose("b", "p")
+	}
 
 	hb.WriteElementOpen("form", "class", "fw p", "method", "post")
-	hb.WriteElementOpen("input", "type", "text", "name", "blogtitle", "required", "", "value", srd.blogTitle, "placeholder", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "settingsblogtitle"))
-	hb.WriteElementOpen("input", "type", "text", "name", "blogdescription", "value", srd.blogDescription, "placeholder", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "settingsblogdescription"))
-	hb.WriteTextElement("textarea", srd.blogLongDescription, "name", "bloglongdescription", "placeholder", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "settingsbloglongdescription"))
+	hb.WriteElementOpen("input", "type", "text", "name", "blogtitle", "required", "", "value", srd.settings.title, "placeholder", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "settingsblogtitle"))
+	hb.WriteElementOpen("input", "type", "text", "name", "blogdescription", "value", srd.settings.description, "placeholder", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "settingsblogdescription"))
+	hb.WriteTextElement("textarea", srd.settings.longDescription, "name", "bloglongdescription", "placeholder", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "settingsbloglongdescription"))
+	hb.WriteTextElement("label", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "settingsblogannouncement"), "for", blogAnnouncementSetting, "class", "p")
+	hb.WriteTextElement("textarea", srd.settings.announcement.source, "id", blogAnnouncementSetting, "name", blogAnnouncementSetting)
 	hb.WriteElementOpen(
 		"input", "type", "submit", "value", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "update"),
 		"formaction", rd.Blog.getRelativePath(settingsPath+settingsUpdateBlogPath),
@@ -1168,7 +1177,7 @@ func (a *goBlog) renderAppPasswordCreated(hb *htmlbuilder.HTMLBuilder, rd *rende
 	a.renderBase(
 		hb, rd,
 		func(hb *htmlbuilder.HTMLBuilder) {
-			a.renderTitleTag(hb, rd.Blog, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "apppasswordcreated"))
+			rd.renderTitleTag(hb, a.ts.GetTemplateStringVariant(rd.Blog.Lang, "apppasswordcreated"))
 		},
 		func(hb *htmlbuilder.HTMLBuilder) {
 			hb.WriteElementOpen("main")
@@ -1198,9 +1207,7 @@ func renderMenuLink(hb *htmlbuilder.HTMLBuilder, href, title string) {
 }
 
 func (a *goBlog) renderMenuLinks(hb *htmlbuilder.HTMLBuilder, menu *configMenu) {
-	for _, item := range menu.links {
-		renderMenuLink(hb, item.Link, item.Title)
-	}
+	hb.WriteUnescaped(menu.linksHTML)
 }
 
 func (a *goBlog) renderFooter(origHb *htmlbuilder.HTMLBuilder, rd *renderData) {
@@ -1225,7 +1232,7 @@ func (a *goBlog) renderFooter(origHb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	if user := a.cfg.User; user != nil && user.Name != "" {
 		hb.WriteEscaped(user.Name)
 	} else {
-		hb.WriteEscaped(a.renderedBlogTitle(rd.Blog))
+		hb.WriteEscaped(rd.renderedBlogTitle)
 	}
 	hb.WriteElementClose("p")
 	// Tor

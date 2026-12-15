@@ -102,8 +102,43 @@ func Benchmark_cache_getCache(b *testing.B) {
 		_, _ = w.Write([]byte("abcdefghijklmnopqrstuvwxyz"))
 	})
 	for i := 0; b.Loop(); i++ {
-		c.getOrCreateCache(strconv.Itoa(i), handler, req)
+		c.getOrCreateCache(c.generation.Load(), strconv.Itoa(i), handler, req)
 	}
+}
+
+func TestCachePurgeDuringRender(t *testing.T) {
+	app := &goBlog{cfg: createDefaultTestConfig(t)}
+	started, resume := make(chan struct{}), make(chan struct{})
+	handler := app.CacheMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Version") == "old" {
+			close(started)
+			<-resume
+		}
+		_, _ = io.WriteString(w, r.Header.Get("Version"))
+	}))
+	defer app.cache.c.Close()
+	get := func(version string) string {
+		req := httptest.NewRequest(http.MethodGet, "/page", nil)
+		req.Header.Set("Version", version)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Body.String()
+	}
+	old := make(chan string, 1)
+	go func() { old <- get("old") }()
+	<-started
+	app.purgeCache()
+	fresh := make(chan string, 1)
+	go func() { fresh <- get("fresh") }()
+	select {
+	case result := <-fresh:
+		assert.Equal(t, "fresh", result)
+	case <-time.After(5 * time.Second):
+		t.Error("new request blocked on pre-purge render")
+	}
+	close(resume)
+	require.Equal(t, "old", <-old)
+	require.Equal(t, "fresh", get("unexpected miss"))
 }
 
 func Test_cache_purge_nil(t *testing.T) {

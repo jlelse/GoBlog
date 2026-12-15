@@ -31,9 +31,9 @@ func Test_llmsTxt(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	err = app.setBlogLongDescription("default", "My long blog description.")
-	require.NoError(t, err)
-	app.cfg.Blogs["default"].LongDescription = "My long blog description."
+	settings := *app.cfg.Blogs["default"].blogSettings()
+	settings.longDescription = "My long blog description."
+	require.NoError(t, app.saveBlogSettings(t.Context(), "default", settings, false))
 	// Section description with markdown formatting should be rendered
 	section := app.cfg.Blogs["default"].Sections["posts"]
 	section.Description = "Posts, **partially with markdown** *formatting*."
@@ -56,8 +56,7 @@ func Test_llmsTxt(t *testing.T) {
 		Description: "Willkommen.",
 	}
 
-	_ = app.initTemplateStrings()
-
+	require.NoError(t, app.loadBlogSettings("de", app.cfg.Blogs["de"]))
 	_ = app.initTemplateStrings()
 
 	app.d = app.buildRouter()

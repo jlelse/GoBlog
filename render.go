@@ -28,11 +28,16 @@ type renderData struct {
 	// For plugins
 	prc *pluginRenderContext
 	// Not directly accessible
-	app *goBlog
-	req *http.Request
+	renderedBlogTitle string
+	descriptionIsText bool
+	app               *goBlog
+	req               *http.Request
 }
 
 func (d *renderData) LoggedIn() bool {
+	if d.prc != nil {
+		return d.prc.loggedIn
+	}
 	return d.app != nil && d.app.isLoggedIn(d.req)
 }
 
@@ -79,7 +84,11 @@ func (a *goBlog) renderWithStatusCode(w http.ResponseWriter, r *http.Request, st
 		rendered = pluginRendered
 	}
 	// Return minified HTML
-	_ = minify.Get().Minify(contenttype.HTML, w, rendered)
+	m := a.pageMinifier
+	if m == nil {
+		m = minify.Get()
+	}
+	_ = m.Minify(contenttype.HTML, w, rendered)
 }
 
 // chainUIPlugins runs the UI plugins sequentially over buffers. Each plugin

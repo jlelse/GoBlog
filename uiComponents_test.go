@@ -20,7 +20,7 @@ func Test_renderShareButton(t *testing.T) {
 	app.cfg.Server.ShortPublicAddress = "https://short.example"
 	p := &post{Path: "/posts/c++", RenderedTitle: "C++\n& Go: " + strings.Repeat("界", 81)}
 	var html strings.Builder
-	app.renderShareButton(htmlbuilder.NewHTMLBuilder(&html), p, &configBlog{Lang: "en"})
+	app.renderShareButton(htmlbuilder.NewHTMLBuilder(&html), p, &configBlog{Lang: "en"}, p.RenderedTitle)
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html.String()))
 	require.NoError(t, err)
 	var data shareData
