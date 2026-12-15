@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"image"
 	"image/png"
-	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -44,8 +44,10 @@ func TestSocialImageOpenGraph(t *testing.T) {
 	ogImages := doc.Find(`meta[property="og:image"]`)
 	require.Len(t, ogImages.Nodes, 1, resString)
 	ogImage, _ := ogImages.Attr("content")
-	assert.True(t, strings.HasPrefix(ogImage, "http://localhost:8080/social-image/"), resString)
-	assert.True(t, strings.HasSuffix(ogImage, "/testpost.png"), resString)
+	assert.True(t, strings.HasPrefix(ogImage, "http://localhost:8080/testpost.png?v="), resString)
+	imageURL, err := url.Parse(ogImage)
+	require.NoError(t, err)
+	assert.Len(t, imageURL.Query().Get(socialImageVersionParam), 16)
 	assert.Equal(t, ogImage, doc.Find(`meta[name="twitter:image"]`).AttrOr("content", ""))
 	assert.Equal(t, "1200", doc.Find(`meta[property="og:image:width"]`).AttrOr("content", ""), resString)
 	assert.Equal(t, "630", doc.Find(`meta[property="og:image:height"]`).AttrOr("content", ""), resString)
@@ -64,8 +66,10 @@ func TestSocialImageOpenGraph(t *testing.T) {
 	assert.Equal(t, cdnCacheableImage, resp.Header.Get(cdnCacheableHeader))
 	require.NotEmpty(t, resp.Header.Get("ETag"))
 
-	body, err := io.ReadAll(resp.Body)
+	var buf bytes.Buffer
+	_, err = buf.ReadFrom(resp.Body)
 	require.NoError(t, err)
+	body := buf.Bytes()
 	cfg, err := png.DecodeConfig(bytes.NewReader(body))
 	require.NoError(t, err)
 	assert.Equal(t, socialimage.Width, cfg.Width)
@@ -90,52 +94,56 @@ func TestSocialImageCaching(t *testing.T) {
 		Content:    "Test Content",
 	}))
 
+	do := func(target string, headers map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+		for key, value := range headers {
+			req.Header.Set(key, value)
+		}
+		rec := httptest.NewRecorder()
+		app.d.ServeHTTP(rec, req)
+		return rec
+	}
+
 	p, err := app.getPost("/testpost")
 	require.NoError(t, err)
 	imageURL := app.socialImageURL(p, app.titleOrFallback(p))
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, imageURL, nil)
-	require.NoError(t, err)
-	resp, err := newHandlerClient(app.d).Do(req)
-	require.NoError(t, err)
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	_ = resp.Body.Close()
-	etag := resp.Header.Get("ETag")
+	first := do(imageURL, nil)
+	require.Equal(t, http.StatusOK, first.Code)
+	body := append([]byte(nil), first.Body.Bytes()...)
+	etag := first.Header().Get("ETag")
 	require.NotEmpty(t, etag)
 
-	key := "social-image:" + socialImageHash(app.socialImageData(p, app.titleOrFallback(p)))
+	keyReq := httptest.NewRequest(http.MethodGet, imageURL, nil)
+	key := generateCacheKey(keyReq)
 	_, ok := app.cache.c.Get(key)
 	assert.True(t, ok)
-	app.purgeCache()
 
-	req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, imageURL, nil)
-	require.NoError(t, err)
-	req.Header.Set("If-None-Match", etag)
-	resp, err = newHandlerClient(app.d).Do(req)
-	require.NoError(t, err)
-	_ = resp.Body.Close()
-	assert.Equal(t, http.StatusNotModified, resp.StatusCode)
-	assert.Empty(t, resp.Header.Get(cdnCacheableHeader))
+	notModified := do(imageURL, map[string]string{"If-None-Match": etag})
+	assert.Equal(t, http.StatusNotModified, notModified.Code)
+	assert.Empty(t, notModified.Body.String())
+	assert.Equal(t, etag, notModified.Header().Get("ETag"))
+	assert.Equal(t, cdnCacheableImage, notModified.Header().Get(cdnCacheableHeader))
 	_, ok = app.cache.c.Get(key)
-	assert.False(t, ok, "a conditional hit should skip rendering")
+	assert.True(t, ok)
 
-	req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, imageURL, nil)
-	require.NoError(t, err)
-	resp, err = newHandlerClient(app.d).Do(req)
-	require.NoError(t, err)
-	body2, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	_ = resp.Body.Close()
-	assert.Equal(t, body, body2)
+	app.purgeCache()
+	_, ok = app.cache.c.Get(key)
+	assert.False(t, ok)
 
 	staleURL := app.socialImageURL(p, "Old title")
-	req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, staleURL, nil)
-	require.NoError(t, err)
-	resp, err = newHandlerClient(app.d).Do(req)
-	require.NoError(t, err)
-	_ = resp.Body.Close()
-	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	stale := do(staleURL, nil)
+	require.Equal(t, http.StatusOK, stale.Code)
+	assert.Equal(t, body, stale.Body.Bytes())
+	assert.Equal(t, "public,no-cache", stale.Header().Get(cacheControl))
+	_, ok = app.cache.c.Get(key)
+	assert.False(t, ok)
+
+	again := do(imageURL, nil)
+	require.Equal(t, http.StatusOK, again.Code)
+	assert.Equal(t, body, again.Body.Bytes())
+	_, ok = app.cache.c.Get(key)
+	assert.True(t, ok)
 }
 
 func TestSocialImageCachePolicy(t *testing.T) {
@@ -157,15 +165,23 @@ func TestSocialImageCachePolicy(t *testing.T) {
 				if header != "" {
 					req.Header.Set(header, "test=value")
 				}
+				if header == "Cookie" {
+					setLoggedIn(req, true)
+				}
 				rec := httptest.NewRecorder()
 				app.d.ServeHTTP(rec, req)
 				require.Equal(t, http.StatusOK, rec.Code)
-				if visibility == visibilityUnlisted {
-					assert.Equal(t, "private,no-store", rec.Header().Get(cacheControl))
-				}
-				if visibility == visibilityPublic && header == "" {
+				if visibility == visibilityUnlisted && header == "Cookie" {
+					assert.Empty(t, rec.Header().Get("ETag"))
+					assert.Empty(t, rec.Header().Get(cdnCacheableHeader))
+				} else if visibility == visibilityUnlisted {
+					assert.Equal(t, "public,no-cache", rec.Header().Get(cacheControl))
+					assert.Empty(t, rec.Header().Get(cdnCacheableHeader))
+				} else if header == "" {
+					assert.Equal(t, immutableCacheControl, rec.Header().Get(cacheControl))
 					assert.Equal(t, cdnCacheableImage, rec.Header().Get(cdnCacheableHeader))
 				} else {
+					assert.Equal(t, immutableCacheControl, rec.Header().Get(cacheControl))
 					assert.Empty(t, rec.Header().Get(cdnCacheableHeader))
 				}
 			})
@@ -173,17 +189,86 @@ func TestSocialImageCachePolicy(t *testing.T) {
 	}
 }
 
+func TestSocialImagePostCacheParity(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		private    bool
+		disable    bool
+		visibility postVisibility
+	}{
+		{name: "private mode", private: true, visibility: visibilityPublic},
+		{name: "unlisted", visibility: visibilityUnlisted},
+		{name: "cache disabled", disable: true, visibility: visibilityPublic},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := createDefaultTestConfig(t)
+			cfg.Cache.Enable = !tc.disable
+			cfg.PrivateMode = &configPrivateMode{Enabled: tc.private}
+			cfg.SocialImages = &configSocialImages{Enabled: true}
+			app := &goBlog{cfg: cfg}
+			require.NoError(t, app.initConfig(false))
+			require.NoError(t, app.initTemplateStrings())
+			router := app.buildRouter()
+			p := &post{
+				Path: "/example", Section: "posts", Status: statusPublished,
+				Visibility: tc.visibility, Published: "2020-10-15T10:00:00Z", Content: "Test Content",
+			}
+			require.NoError(t, app.createPost(p))
+			headers := func(target string) http.Header {
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+				setLoggedIn(req, tc.private)
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, req)
+				require.Equal(t, http.StatusOK, rec.Code)
+				return rec.Header()
+			}
+			page := headers(p.Path)
+			card := headers(app.socialImageURL(p, app.titleOrFallback(p)))
+			require.Equal(t, "image/png", card.Get(contentType))
+			assert.Equal(t, page.Get(cacheControl), card.Get(cacheControl))
+			assert.Empty(t, card.Get(cdnCacheableHeader))
+		})
+	}
+}
+
+func TestSocialImagePNGFallback(t *testing.T) {
+	app := socialImagesTestApp(t)
+	app.assetFiles = map[string]*assetFile{"dynamic.png": {contentType: "image/png", body: []byte("dynamic asset")}}
+	app.cfg.PathRedirects = []*configRegexRedirect{{From: `^/old\.png$`, To: "/new.png"}}
+	require.NoError(t, app.initRegexRedirects())
+	require.NoError(t, app.createPost(&post{
+		Path: "/old", Section: "posts", Status: statusPublished, Content: "Test Content",
+		Parameters: map[string][]string{"images": {"/m/photo.jpg"}},
+	}))
+
+	get := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		app.d.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+		return rec
+	}
+	asset := get("/dynamic.png")
+	require.Equal(t, http.StatusOK, asset.Code)
+	assert.Equal(t, "dynamic asset", asset.Body.String())
+	redirect := get("/old.png")
+	require.Equal(t, http.StatusFound, redirect.Code)
+	assert.Equal(t, "/new.png", redirect.Header().Get("Location"))
+}
+
 func TestSocialImagePostLookupErrors(t *testing.T) {
 	app := socialImagesTestApp(t)
-	status := func() int {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/social-image/0123456789abcdef/missing.png", nil)
+	handler := app.socialImageMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}), http.NotFoundHandler())
+	status := func(path string) int {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
-		app.serveSocialImage(rec, req)
+		handler.ServeHTTP(rec, req)
 		return rec.Code
 	}
-	require.Equal(t, http.StatusNotFound, status())
+	require.Equal(t, http.StatusNotFound, status("/missing.png"))
+	require.Equal(t, http.StatusNotFound, status("/missing.jpg"))
 	require.NoError(t, app.db.close())
-	assert.Equal(t, http.StatusInternalServerError, status())
+	assert.Equal(t, http.StatusInternalServerError, status("/missing2.png"))
 }
 
 func TestSocialImageNotFound(t *testing.T) {
@@ -202,7 +287,8 @@ func TestSocialImageNotFound(t *testing.T) {
 	p, err := app.getPost("/private")
 	require.NoError(t, err)
 	for _, path := range []string{
-		"http://localhost:8080/social-image/bad/does-not-exist.jpg",
+		"http://localhost:8080/does-not-exist.png",
+		"http://localhost:8080/bad/does-not-exist.jpg",
 		app.socialImageURL(p, app.titleOrFallback(p)),
 	} {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
@@ -212,6 +298,17 @@ func TestSocialImageNotFound(t *testing.T) {
 		_ = resp.Body.Close()
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode, path)
 	}
+}
+
+func TestRenderedBlogTitle(t *testing.T) {
+	app := &goBlog{cfg: createDefaultTestConfig(t)}
+	require.NoError(t, app.initConfig(false))
+	require.NoError(t, app.initTemplateStrings())
+	bc := app.cfg.Blogs[app.cfg.DefaultBlog]
+	bc.Title = "Test's"
+	assert.Equal(t, "Test\u2019s", app.renderedBlogTitle(bc))
+	bc.Title = "Other's"
+	assert.Equal(t, "Other\u2019s", app.renderedBlogTitle(bc))
 }
 
 func TestSocialImageHashChangesWithTitle(t *testing.T) {
@@ -240,7 +337,11 @@ func TestSocialImageDataISOHeader(t *testing.T) {
 
 	p, err := app.getPost("/testpost")
 	require.NoError(t, err)
-	assert.Equal(t, "2020-10-15", app.socialImageData(p, app.titleOrFallback(p)).Header)
+	title := app.titleOrFallback(p)
+	data := app.socialImageData(p, title)
+	assert.Equal(t, "2020-10-15", data.Header)
+	hash := app.socialImageHashForPost(p, title)
+	assert.Equal(t, socialImageHash(data), string(hash[:]))
 }
 
 func TestSocialImageDisabled(t *testing.T) {
@@ -261,7 +362,7 @@ func TestSocialImageDisabled(t *testing.T) {
 	doc, resString := seoFetch(t, app, "/testpost")
 	assert.Len(t, doc.Find(`meta[property="og:image"]`).Nodes, 0, resString)
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost:8080/social-image/bad/testpost.jpg", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost:8080/testpost.png", nil)
 	require.NoError(t, err)
 	resp, err := newHandlerClient(app.d).Do(req)
 	require.NoError(t, err)
@@ -284,7 +385,7 @@ func TestSocialImagePrefersPostImage(t *testing.T) {
 	images := doc.Find(`meta[property="og:image"]`)
 	require.Len(t, images.Nodes, 1)
 	assert.Equal(t, "http://localhost:8080/m/abc.jpg", images.AttrOr("content", ""))
-	assert.NotContains(t, page, "/social-image/")
+	assert.NotContains(t, page, "attached.png")
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, app.socialImageURL(p, "Test Post"), nil)
 	require.NoError(t, err)
@@ -292,4 +393,23 @@ func TestSocialImagePrefersPostImage(t *testing.T) {
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+}
+
+func TestSocialImageDoesNotShadowPNGPost(t *testing.T) {
+	app := socialImagesTestApp(t)
+	require.NoError(t, app.createPost(&post{
+		Path:       "/already.png",
+		Section:    "posts",
+		Status:     statusPublished,
+		Published:  "2020-10-15T10:00:00Z",
+		Parameters: map[string][]string{"title": {"Actual PNG Post"}},
+		Content:    "Test Content",
+	}))
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/already.png", nil)
+	rec := httptest.NewRecorder()
+	app.d.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Header().Get(contentType), "text/html")
+	assert.Contains(t, rec.Body.String(), "Actual PNG Post")
 }

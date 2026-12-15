@@ -157,7 +157,7 @@ func (a *goBlog) toApPerson(blog string, altAddress string) *ap.Actor {
 	apBlog := ap.PersonNew(apIri)
 	apBlog.URL = apIri
 
-	apBlog.Name = ap.NaturalLanguageValues{{Lang: b.Lang, Value: a.renderMdTitle(b.Title)}}
+	apBlog.Name = ap.NaturalLanguageValues{{Lang: b.Lang, Value: a.renderedBlogTitle(b)}}
 	apBlog.Summary = ap.NaturalLanguageValues{{Lang: b.Lang, Value: b.Description}}
 	apBlog.PreferredUsername = ap.NaturalLanguageValues{{Lang: b.Lang, Value: blog}}
 

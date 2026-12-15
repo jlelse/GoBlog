@@ -460,7 +460,7 @@ func (a *goBlog) renderPostJSONLD(hb *htmlbuilder.HTMLBuilder, rd *renderData, p
 	}
 	if rd.IsHome {
 		ld.Type = "WebSite"
-		ld.Name = a.renderMdTitle(rd.Blog.Title)
+		ld.Name = a.renderedBlogTitle(rd.Blog)
 		ld.URL = a.getFullAddress(rd.Blog.getRelativePath(""))
 	} else {
 		ld.Type = "BlogPosting"
@@ -556,7 +556,7 @@ func (a *goBlog) renderTitleTag(hb *htmlbuilder.HTMLBuilder, blog *configBlog, o
 	if optionalTitle != "" {
 		optionalTitle += " - "
 	}
-	hb.WriteTextElement("title", optionalTitle+a.renderMdTitle(blog.Title))
+	hb.WriteTextElement("title", optionalTitle+a.renderedBlogTitle(blog))
 }
 
 func (a *goBlog) renderPagination(hb *htmlbuilder.HTMLBuilder, blog *configBlog, p pagination) {
@@ -1225,7 +1225,7 @@ func (a *goBlog) renderFooter(origHb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	if user := a.cfg.User; user != nil && user.Name != "" {
 		hb.WriteEscaped(user.Name)
 	} else {
-		hb.WriteEscaped(a.renderMdTitle(rd.Blog.Title))
+		hb.WriteEscaped(a.renderedBlogTitle(rd.Blog))
 	}
 	hb.WriteElementClose("p")
 	// Tor

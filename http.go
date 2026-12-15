@@ -248,9 +248,6 @@ func (a *goBlog) buildRouter() http.Handler {
 	// Profile image
 	r.Group(a.profileImageRouter)
 
-	// Social images
-	r.Group(a.socialImagesRouter)
-
 	// Other routes
 	r.Route("/-", a.otherRoutesRouter)
 
@@ -341,6 +338,10 @@ func (a *goBlog) servePostsAliasesRedirects() http.HandlerFunc {
 	protectedPost := a.authMiddleware(http.HandlerFunc(a.servePost))
 	gone := alicePrivate.Append(a.CacheMiddleware).ThenFunc(a.serve410)
 	fallback := alice.New(publicCache, a.checkTemplateAssets, a.CacheMiddleware, a.checkRegexRedirects).ThenFunc(a.serve404)
+	if a.socialImagesEnabled() {
+		socialImage := alicePrivate.Append(a.CacheMiddleware, noIndexHeader).ThenFunc(a.serveSocialImage)
+		fallback = a.socialImageMiddleware(socialImage, fallback)
+	}
 
 	lookup := newRouteLookup(a.db)
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -395,7 +396,7 @@ func (a *goBlog) servePostsAliasesRedirects() http.HandlerFunc {
 			gone.ServeHTTP(w, r)
 			return
 		}
-		// No post, check template assets (dynamically registered), regex redirects or serve 404 error
+		// Check social images, dynamic template assets and regex redirects.
 		fallback.ServeHTTP(w, r)
 	}
 }

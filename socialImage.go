@@ -1,12 +1,12 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -14,7 +14,16 @@ import (
 	"go.goblog.app/app/pkgs/socialimage"
 )
 
-const socialImageBasePath = "/social-image"
+const (
+	socialImageSuffix                  = ".png"
+	socialImageVersionParam            = "v"
+	socialImageRequestKey   contextKey = "socialImageRequest"
+)
+
+type socialImageRequest struct {
+	post  *post
+	title string
+}
 
 func (a *goBlog) socialImagesEnabled() bool {
 	return a.cfg != nil && a.cfg.SocialImages != nil && a.cfg.SocialImages.Enabled
@@ -31,8 +40,8 @@ func (a *goBlog) socialImageData(p *post, title string) socialimage.Data {
 	si := a.cfg.SocialImages
 	data := socialimage.Data{
 		Title:           title,
-		BlogTitle:       a.renderMdTitle(a.getBlogFromPost(p).Title),
-		Domain:          getHost(a.cfg.Server.PublicAddress),
+		BlogTitle:       a.renderedBlogTitle(a.getBlogFromPost(p)),
+		Domain:          a.cfg.Server.publicHostPort,
 		BackgroundColor: si.BackgroundColor,
 		TextColor:       si.TextColor,
 		AccentColor:     si.AccentColor,
@@ -43,104 +52,117 @@ func (a *goBlog) socialImageData(p *post, title string) socialimage.Data {
 	return data
 }
 
+func appendSocialImageHashField(buf []byte, s string) []byte {
+	buf = append(buf, s...)
+	return append(buf, 0)
+}
+
 func socialImageHash(data socialimage.Data) string {
-	h := sha256.New()
-	for _, s := range []string{
-		socialimage.Version,
-		data.Title,
-		data.Header,
-		data.BlogTitle,
-		data.Domain,
-		data.BackgroundColor,
-		data.TextColor,
-		data.AccentColor,
-	} {
-		_, _ = h.Write([]byte(s))
-		_, _ = h.Write([]byte{0})
+	hash := socialImageHashBytes(data)
+	return string(hash[:])
+}
+
+func socialImageHashBytes(data socialimage.Data) (hash [16]byte) {
+	var input [2048]byte
+	buf := input[:0]
+	buf = appendSocialImageHashField(buf, socialimage.Version)
+	buf = appendSocialImageHashField(buf, data.Title)
+	buf = appendSocialImageHashField(buf, data.Header)
+	buf = appendSocialImageHashField(buf, data.BlogTitle)
+	buf = appendSocialImageHashField(buf, data.Domain)
+	buf = appendSocialImageHashField(buf, data.BackgroundColor)
+	buf = appendSocialImageHashField(buf, data.TextColor)
+	buf = appendSocialImageHashField(buf, data.AccentColor)
+	sum := sha256.Sum256(buf)
+	hex.Encode(hash[:], sum[:8])
+	return hash
+}
+
+func (a *goBlog) socialImageHashForPost(p *post, title string) (hash [16]byte) {
+	si := a.cfg.SocialImages
+	var input [2048]byte
+	buf := input[:0]
+	buf = appendSocialImageHashField(buf, socialimage.Version)
+	buf = appendSocialImageHashField(buf, title)
+	if published := toLocalTime(p.Published); !published.IsZero() {
+		buf = published.AppendFormat(buf, time.DateOnly)
 	}
-	return hex.EncodeToString(h.Sum(nil)[:8])
+	buf = append(buf, 0)
+	buf = appendSocialImageHashField(buf, a.renderedBlogTitle(a.getBlogFromPost(p)))
+	buf = appendSocialImageHashField(buf, a.cfg.Server.publicHostPort)
+	buf = appendSocialImageHashField(buf, si.BackgroundColor)
+	buf = appendSocialImageHashField(buf, si.TextColor)
+	buf = appendSocialImageHashField(buf, si.AccentColor)
+	sum := sha256.Sum256(buf)
+	hex.Encode(hash[:], sum[:8])
+	return hash
 }
 
 func (a *goBlog) socialImageURL(p *post, title string) string {
-	hash := socialImageHash(a.socialImageData(p, title))
-	u := &url.URL{Path: socialImageBasePath + "/" + hash + p.Path + ".png"}
-	return a.getFullAddress(u.EscapedPath())
+	hash := a.socialImageHashForPost(p, title)
+	u := url.URL{Path: p.Path}
+	escapedPath := u.EscapedPath()
+	baseAddress := strings.TrimSuffix(a.cfg.Server.PublicAddress, "/")
+	var sb strings.Builder
+	sb.Grow(len(baseAddress) + len(escapedPath) + len(socialImageSuffix) + len(socialImageVersionParam) + 2 + len(hash))
+	sb.WriteString(baseAddress)
+	sb.WriteString(escapedPath)
+	sb.WriteString(socialImageSuffix)
+	sb.WriteByte('?')
+	sb.WriteString(socialImageVersionParam)
+	sb.WriteByte('=')
+	sb.Write(hash[:])
+	return sb.String()
+}
+
+func (a *goBlog) socialImageMiddleware(next, fallback http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		postPath, ok := strings.CutSuffix(r.URL.Path, socialImageSuffix)
+		if !ok || postPath == "" {
+			fallback.ServeHTTP(w, r)
+			return
+		}
+		p, err := a.getPostContext(r.Context(), postPath)
+		if err != nil && !errors.Is(err, errPostNotFound) {
+			a.error("Failed to get post for social image", "err", err, "path", postPath)
+			a.serveError(w, r, "", http.StatusInternalServerError)
+			return
+		}
+		if err != nil || !a.socialImagesEnabledForPost(p) || len(a.photoLinks(p)) != 0 {
+			fallback.ServeHTTP(w, r)
+			return
+		}
+		title := a.titleOrFallback(p)
+		hash := a.socialImageHashForPost(p, title)
+		ctx := context.WithValue(r.Context(), socialImageRequestKey, &socialImageRequest{
+			post:  p,
+			title: title,
+		})
+		if p.Visibility == visibilityPublic && !a.isPrivate() {
+			ctx = context.WithValue(ctx, cacheLoggedInKey, true)
+			if r.URL.Query().Get(socialImageVersionParam) == string(hash[:]) {
+				ctx = context.WithValue(ctx, cacheImmutableKey, true)
+			}
+			if p.Path != a.getRelativePath(p.Blog, "") {
+				ctx = context.WithValue(ctx, publicCacheKey, true)
+			}
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 func (a *goBlog) serveSocialImage(w http.ResponseWriter, r *http.Request) {
-	rest := strings.TrimPrefix(r.URL.Path, socialImageBasePath+"/")
-	hash, rawPath, ok := strings.Cut(rest, "/")
-	if !ok || len(hash) != 16 || !strings.HasSuffix(rawPath, ".png") {
+	request, _ := r.Context().Value(socialImageRequestKey).(*socialImageRequest)
+	if request == nil {
 		http.NotFound(w, r)
 		return
 	}
-	postPath := "/" + strings.TrimSuffix(rawPath, ".png")
-	p, err := a.getPostContext(r.Context(), postPath)
-	if err != nil && !errors.Is(err, errPostNotFound) {
-		a.error("Failed to get post for social image", "err", err, "path", postPath)
-		a.serveError(w, r, "", http.StatusInternalServerError)
-		return
-	}
-	if err != nil || !a.socialImagesEnabledForPost(p) || len(a.photoLinks(p)) != 0 {
-		http.NotFound(w, r)
-		return
-	}
-	data := a.socialImageData(p, a.titleOrFallback(p))
-	if hash != socialImageHash(data) {
-		http.NotFound(w, r)
-		return
-	}
-	etag := `"` + hash + `"`
-	notModified := etagMatches(r.Header.Values("If-None-Match"), etag)
-	var img []byte
-	if !notModified {
-		img, err = a.getSocialImageBytes(hash, data)
-		if err != nil {
-			a.error("Failed to generate social image", "err", err, "path", postPath)
-			a.serveError(w, r, "Failed to generate social image", http.StatusInternalServerError)
-			return
-		}
-	}
-	header := w.Header()
-	header.Set("ETag", etag)
-	header.Del(cdnCacheableHeader)
-	if a.isPrivate() || p.Visibility != visibilityPublic || !canStoreResponse(header) {
-		header.Set(cacheControl, "private,no-store")
-	} else {
-		header.Set(cacheControl, immutableCacheControl)
-		if !notModified && canCacheRequestOnCDN(r) && p.Path != a.getRelativePath(p.Blog, "") {
-			addCDNCacheableHeader(header, contenttype.PNG)
-		}
-	}
-	if notModified {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	header.Set(contentType, contenttype.PNG)
-	header.Set("Content-Length", strconv.Itoa(len(img)))
-	_, _ = w.Write(img) //nolint:gosec // only locally encoded PNG bytes, never HTML
-}
-
-func (a *goBlog) getSocialImageBytes(hash string, data socialimage.Data) ([]byte, error) {
-	a.initCache()
-	if a.cache == nil {
-		return socialimage.Render(data)
-	}
-	key := "social-image:" + hash
-	item, err, _ := a.cache.g.Do(key, func() (*cacheItem, error) {
-		if cached, ok := a.cache.c.Get(key); ok {
-			return cached, nil
-		}
-		generated, err := socialimage.Render(data)
-		if err != nil {
-			return nil, err
-		}
-		item := &cacheItem{body: generated}
-		a.cache.c.Set(key, item, 0, item.cost())
-		return item, nil
-	})
+	img, err := socialimage.Render(a.socialImageData(request.post, request.title))
 	if err != nil {
-		return nil, err
+		a.error("Failed to generate social image", "err", err, "path", request.post.Path)
+		a.serveError(w, r, "Failed to generate social image", http.StatusInternalServerError)
+		return
 	}
-	return item.body, nil
+	w.Header().Set(contentType, contenttype.PNG)
+	_, _ = w.Write(img) //nolint:gosec // only locally encoded PNG bytes, never HTML
 }

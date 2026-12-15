@@ -59,7 +59,7 @@ func (a *goBlog) renderBase(hb *htmlbuilder.HTMLBuilder, rd *renderData, title, 
 		hb.WriteElementOpen("link", "rel", "canonical", "href", rd.Canonical)
 	}
 	// OpenGraph basics
-	renderedBlogTitle := a.renderMdTitle(rd.Blog.Title)
+	renderedBlogTitle := a.renderedBlogTitle(rd.Blog)
 	if rd.Canonical != "" {
 		hb.WriteElementOpen("meta", "property", "og:url", "content", rd.Canonical)
 	}
@@ -424,7 +424,7 @@ func (a *goBlog) renderIndex(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 				titleOrDesc = true
 				hb.WriteTextElement("h1", renderedIndexTitle, "class", "p-name")
 			} else {
-				hb.WriteElement("data", "class", "p-name", "value", a.renderMdTitle(rd.Blog.Title))
+				hb.WriteElement("data", "class", "p-name", "value", a.renderedBlogTitle(rd.Blog))
 			}
 			// Description
 			if id.description != "" {

@@ -70,7 +70,7 @@ func (a *goBlog) serveBlogrollExport(w http.ResponseWriter, r *http.Request) {
 	if c := bc.Blogroll; c.Title != "" {
 		title = a.renderMdTitle(c.Title) + " - "
 	}
-	title += a.renderMdTitle(bc.Title)
+	title += a.renderedBlogTitle(bc)
 	// Owner name
 	ownerName := ""
 	if user := a.cfg.User; user != nil && user.Name != "" {

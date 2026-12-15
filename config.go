@@ -68,6 +68,7 @@ type configServer struct {
 	SecurityHeaders    bool     `mapstructure:"securityHeaders"`
 	CSPDomains         []string `mapstructure:"cspDomains"`
 	publicHost         string
+	publicHostPort     string
 	shortPublicHost    string
 	mediaHost          string
 	altHosts           []string
@@ -123,6 +124,9 @@ type configBlog struct {
 	allowedReactions      atomic.Pointer[reactionOptions]
 	activeMenus           atomic.Pointer[map[string]*configMenu]
 	menusMu               sync.Mutex
+	renderedTitleMu       sync.RWMutex
+	renderedTitleRaw      string
+	renderedTitleValue    string
 	// Original config values (for deprecation detection)
 	configTitle       string
 	configDescription string
@@ -457,6 +461,7 @@ func (a *goBlog) initConfig(logging bool) error {
 		return errors.New("Invalid public address: " + err.Error())
 	}
 	a.cfg.Server.publicHost = publicURL.Hostname()
+	a.cfg.Server.publicHostPort = publicURL.Host
 	if sa := a.cfg.Server.ShortPublicAddress; sa != "" {
 		shortPublicURL, err := url.Parse(sa)
 		if err != nil {
@@ -784,6 +789,26 @@ func (a *goBlog) getBlog(r *http.Request) (string, *configBlog) {
 
 func (a *goBlog) getBlogFromPost(p *post) *configBlog {
 	return a.cfg.Blogs[cmp.Or(p.Blog, a.cfg.DefaultBlog)]
+}
+
+func (a *goBlog) renderedBlogTitle(bc *configBlog) string {
+	if bc == nil {
+		return ""
+	}
+	raw := bc.Title
+	bc.renderedTitleMu.RLock()
+	if bc.renderedTitleRaw == raw {
+		rendered := bc.renderedTitleValue
+		bc.renderedTitleMu.RUnlock()
+		return rendered
+	}
+	bc.renderedTitleMu.RUnlock()
+	rendered := a.renderMdTitle(raw)
+	bc.renderedTitleMu.Lock()
+	bc.renderedTitleRaw = raw
+	bc.renderedTitleValue = rendered
+	bc.renderedTitleMu.Unlock()
+	return rendered
 }
 
 func (a *goBlog) isLocalURL(urlStr string) bool {

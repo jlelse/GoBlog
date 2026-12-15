@@ -40,7 +40,7 @@ type openSearchDescriptionURLParam struct {
 // Spec: https://github.com/dewitt/opensearch/blob/master/opensearch-1-1-draft-6.md.
 func (a *goBlog) serveOpenSearch(w http.ResponseWriter, r *http.Request) {
 	_, b := a.getBlog(r)
-	blogTitle := a.renderMdTitle(b.Title)
+	blogTitle := a.renderedBlogTitle(b)
 	sURL := a.getFullAddress(b.getRelativePath(cmp.Or(b.Search.Path, defaultSearchPath)))
 	openSearch := &openSearchDescription{
 		ShortName:   lo.Ellipsis(blogTitle, 16),   // ShortName must be <= 16 chars per spec

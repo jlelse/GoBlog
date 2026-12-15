@@ -130,10 +130,11 @@ a photo in the configured parameter (default `images`) get a generated preview
 URL. Inline Markdown and HTML images do not participate in that decision.
 
 The [HTTP handler](../../socialImage.go) hashes `Version` and the input fields
-to build a URL under `/social-image/`. Rendering the page only computes the
-URL. An image request checks post eligibility, the hash, and `If-None-Match`
-before rendering. When GoBlog's cache is enabled, it stores the PNG and
-coalesces concurrent requests for the same key.
+to build a URL at `<post path>.png?v=<hash>`. Rendering the page only computes
+the URL. Image requests resolve the post and eligibility before the response
+cache middleware handles caching, ETags, headers, and CDN markers. The version
+query is part of the cache key, and matching public versions get immutable
+cache headers.
 
 **Bump `Version` whenever the same input can produce different PNG bytes.**
 Public cards use immutable URLs, so changes to the layout, fonts, default

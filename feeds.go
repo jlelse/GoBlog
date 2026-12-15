@@ -43,7 +43,11 @@ func (a *goBlog) GetBlogFeedPath(blog, feed string) (string, error) {
 
 func (a *goBlog) generateFeed(blog string, f feedType, w http.ResponseWriter, r *http.Request, posts []*post, title, description, path, query string) {
 	now := time.Now()
-	title = a.renderMdTitle(cmp.Or(title, a.cfg.Blogs[blog].Title))
+	if title == "" {
+		title = a.renderedBlogTitle(a.cfg.Blogs[blog])
+	} else {
+		title = a.renderMdTitle(title)
+	}
 	description = cmp.Or(description, a.cfg.Blogs[blog].Description)
 	feed := &feeds.Feed{
 		Title:       title,
