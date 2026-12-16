@@ -26,7 +26,7 @@ require (
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/gofrs/flock v0.13.2
 	github.com/gophertools/requests/v2 v2.26.0
-	github.com/goplus/ixgo v1.2.11
+	github.com/goplus/ixgo v1.2.12
 	github.com/goplus/reflectx v1.8.6
 	github.com/gorilla/handlers v1.5.2
 	github.com/gorilla/sessions v1.4.0
@@ -43,7 +43,7 @@ require (
 	github.com/mergestat/timediff v0.0.4
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/mmcdole/gofeed/v2 v2.0.1
-	github.com/nicholas-fedor/shoutrrr v0.26.0
+	github.com/nicholas-fedor/shoutrrr v0.27.0
 	github.com/paulmach/go.geojson v1.5.0
 	github.com/pquerna/otp v1.5.0
 	github.com/samber/go-singleflightx v1.0.0
@@ -61,11 +61,11 @@ require (
 	github.com/wneessen/go-mail v0.8.2
 	github.com/yuin/goldmark-emoji/v2 v2.0.3
 	github.com/yuin/goldmark-highlighting/v3 v3.1.2
-	github.com/yuin/goldmark/v2 v2.1.17
+	github.com/yuin/goldmark/v2 v2.2.0
 	go.hacdias.com/indielib v0.6.1
 	go.yaml.in/yaml/v4 v4.0.0
 	goftp.io/server/v2 v2.0.3
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
 	golang.org/x/oauth2 v0.38.0

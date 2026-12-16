@@ -83,18 +83,22 @@ func (p *plugin) initPlugin(host *PluginHost) (plugins map[string]any, err error
 
 	plugins = map[string]any{}
 
-	interp, err := p.loadInterp(host.ctx, host.embeddedPlugins)
+	pkg, err := p.loadPackage(host.ctx, host.embeddedPlugins)
 	if err != nil {
 		return nil, fmt.Errorf(errText, err)
 	}
-	if interp.MainPkg().Func("init") != nil {
+	interp, err := host.ctx.NewInterp(pkg)
+	if err != nil {
+		return nil, fmt.Errorf(errText, err)
+	}
+	if pkg.Func("init") != nil {
 		if err = callPluginInit(interp); err != nil {
 			return nil, fmt.Errorf(errText, err)
 		}
 	}
 
-	v, ok := interp.GetFunc("GetPlugin")
-	if !ok {
+	v, ok := interp.GetSymbol("GetPlugin")
+	if !ok || reflect.ValueOf(v).Kind() != reflect.Func {
 		return nil, fmt.Errorf(errText, fmt.Errorf("plugin %q has no GetPlugin function", p.Config.ImportPath))
 	}
 
@@ -136,14 +140,6 @@ func callGetPlugin(fn any) (results []reflect.Value, err error) {
 		}
 	}()
 	return reflect.ValueOf(fn).Call(nil), nil
-}
-
-func (p *plugin) loadInterp(ctx *ixgo.Context, embeddedPlugins fs.FS) (*ixgo.Interp, error) {
-	pkg, err := p.loadPackage(ctx, embeddedPlugins)
-	if err != nil {
-		return nil, err
-	}
-	return ctx.NewInterp(pkg)
 }
 
 func (p *plugin) loadPackage(ctx *ixgo.Context, embeddedPlugins fs.FS) (*ssa.Package, error) {

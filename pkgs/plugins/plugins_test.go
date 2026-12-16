@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.goblog.app/app/pkgs/plugintypes"
-	"golang.org/x/tools/go/ssa"
 )
 
 //go:embed sample/*
@@ -175,14 +174,12 @@ func GetPlugin() fmt.Stringer { return s("b") }
 	host := NewPluginHost(map[string]reflect.Type{"stringer": reflect.TypeFor[fmt.Stringer]()}, source)
 	_, err := host.LoadPlugin(&PluginConfig{Path: "embedded:a", ImportPath: "a"})
 	require.NoError(t, err)
+	program := host.ctx.Builder.Program()
+	require.NotNil(t, program)
 	_, err = host.LoadPlugin(&PluginConfig{Path: "embedded:b", ImportPath: "b"})
 	require.NoError(t, err)
-
-	programs := map[*ssa.Program]struct{}{}
-	for _, p := range host.plugins["stringer"] {
-		programs[p.interp.MainPkg().Prog] = struct{}{}
-	}
-	assert.Len(t, programs, 1)
+	assert.Same(t, program, host.ctx.Builder.Program())
+	assert.Len(t, host.GetPlugins("stringer"), 2)
 }
 
 func TestLoadPluginRegistersHooks(t *testing.T) {
