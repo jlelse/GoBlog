@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/gorilla/handlers"
+	"go.goblog.app/app/pkgs/httplog"
 	"go.goblog.app/app/pkgs/rotatelog"
 )
 
@@ -40,10 +40,5 @@ func (a *goBlog) closeHTTPLog() {
 }
 
 func (a *goBlog) logMiddleware(next http.Handler) http.Handler {
-	h := handlers.CombinedLoggingHandler(a.logf, next)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Remove remote address for privacy
-		r.RemoteAddr = ""
-		h.ServeHTTP(w, r)
-	})
+	return httplog.CombinedLoggingHandler(a.logf, next)
 }

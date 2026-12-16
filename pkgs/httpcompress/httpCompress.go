@@ -3,12 +3,14 @@ package httpcompress
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"unsafe"
 
 	"github.com/klauspost/compress/gzip"
 	"github.com/klauspost/compress/zstd"
@@ -31,6 +33,12 @@ var (
 	compressWriterPool = sync.Pool{
 		New: func() any {
 			return &compressWriter{}
+		},
+	}
+	copyBufferPool = sync.Pool{
+		New: func() any {
+			buf := make([]byte, 32<<10)
+			return &buf
 		},
 	}
 	// Global list of compressible content types
@@ -125,6 +133,7 @@ type compressWriter struct {
 	encoding            string
 	writer              io.Writer
 	headerWritten, head bool
+	uncompressed        bool
 }
 
 // NegotiatedEncoding implements the interface used by Encoding.
@@ -159,6 +168,7 @@ func (cw *compressWriter) WriteHeader(statusCode int) {
 	header := cw.Header()
 	if !canCompress(header, statusCode) {
 		cw.writer = cw.ResponseWriter
+		cw.uncompressed = true
 	} else {
 		header.Set("Content-Encoding", cw.encoding)
 		header.Del("Content-Length")
@@ -182,6 +192,72 @@ func (cw *compressWriter) Write(p []byte) (int, error) {
 		cw.startStream()
 	}
 	return cw.writer.Write(p)
+}
+
+func (cw *compressWriter) WriteString(s string) (int, error) {
+	if !cw.headerWritten {
+		cw.WriteHeader(http.StatusOK)
+	}
+	if cw.writer == nil {
+		cw.startStream()
+	}
+	if sw, ok := cw.writer.(io.StringWriter); ok {
+		return sw.WriteString(s)
+	}
+	// The read-only view relies on Write not retaining p (the io.Writer contract)
+	// and on gzip.Writer/zstd.Encoder copying input synchronously, avoiding []byte(s).
+	return cw.writer.Write(unsafe.Slice(unsafe.StringData(s), len(s)))
+}
+
+func (cw *compressWriter) ReadFrom(src io.Reader) (int64, error) {
+	if cw.headerWritten {
+		if cw.uncompressed {
+			if rf, ok := cw.ResponseWriter.(io.ReaderFrom); ok {
+				return rf.ReadFrom(src)
+			}
+		}
+		return cw.copyReadFrom(src)
+	}
+	if !canCompress(cw.Header(), http.StatusOK) {
+		if rf, ok := cw.ResponseWriter.(io.ReaderFrom); ok {
+			n, err := rf.ReadFrom(src)
+			if n > 0 || errors.Is(err, http.ErrContentLength) || errors.Is(err, http.ErrBodyNotAllowed) {
+				cw.writer = cw.ResponseWriter
+				cw.headerWritten = true
+				cw.uncompressed = true
+			}
+			return n, err
+		}
+	}
+	return cw.copyReadFrom(src)
+}
+
+func (cw *compressWriter) copyReadFrom(src io.Reader) (int64, error) {
+	buf := copyBufferPool.Get().(*[]byte)
+	defer copyBufferPool.Put(buf)
+	b := *buf
+	var written int64
+	for {
+		nr, readErr := src.Read(b)
+		if nr > 0 {
+			nw, writeErr := cw.Write(b[:nr])
+			if nw > 0 {
+				written += int64(nw)
+			}
+			if writeErr != nil {
+				return written, writeErr
+			}
+			if nr != nw {
+				return written, io.ErrShortWrite
+			}
+		}
+		if readErr != nil {
+			if readErr == io.EOF {
+				return written, nil
+			}
+			return written, readErr
+		}
+	}
 }
 
 func (cw *compressWriter) startStream() {
@@ -217,18 +293,20 @@ func (cw *compressWriter) Close() (err error) {
 
 // Flush implements the http.Flusher interface.
 func (cw *compressWriter) Flush() {
+	f, ok := cw.ResponseWriter.(http.Flusher)
+	if !ok {
+		return
+	}
 	if !cw.headerWritten {
 		cw.WriteHeader(http.StatusOK)
 	}
-	if f, ok := cw.ResponseWriter.(http.Flusher); ok {
-		if cw.writer == nil {
-			cw.startStream()
-		}
-		if flusher, ok := cw.writer.(interface{ Flush() error }); ok {
-			_ = flusher.Flush()
-		}
-		f.Flush()
+	if cw.writer == nil {
+		cw.startStream()
 	}
+	if flusher, ok := cw.writer.(interface{ Flush() error }); ok {
+		_ = flusher.Flush()
+	}
+	f.Flush()
 }
 
 // Hijack implements the http.Hijacker interface.
@@ -237,12 +315,4 @@ func (cw *compressWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 		return hj.Hijack()
 	}
 	return nil, nil, http.ErrNotSupported
-}
-
-// Push implements the http.Pusher interface.
-func (cw *compressWriter) Push(target string, opts *http.PushOptions) error {
-	if p, ok := cw.ResponseWriter.(http.Pusher); ok {
-		return p.Push(target, opts)
-	}
-	return http.ErrNotSupported
 }

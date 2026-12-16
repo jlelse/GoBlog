@@ -66,8 +66,15 @@ func Compressible(contentType string) bool {
 // should write it with this encoding and set the corresponding Content-Encoding
 // header before writing the response.
 func Encoding(w http.ResponseWriter) string {
-	if cw, ok := w.(interface{ NegotiatedEncoding() string }); ok {
-		return cw.NegotiatedEncoding()
+	for w != nil {
+		if cw, ok := w.(interface{ NegotiatedEncoding() string }); ok {
+			return cw.NegotiatedEncoding()
+		}
+		unwrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			break
+		}
+		w = unwrapper.Unwrap()
 	}
 	return ""
 }

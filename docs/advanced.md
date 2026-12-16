@@ -312,7 +312,7 @@ server:
   logCompress: true # Compress rotated logs with gzip
 ```
 
-Access logs include the timestamp, method, path, status code, and response size. GoBlog omits client IP addresses for privacy. `logFile` is a relative symlink to the active dated file (for example, `access.log.20261215`). Choose an unused path or an existing GoBlog log symlink. A single GoBlog process can own each log path at a time.
+Access logs use the Apache Combined Log Format and include the timestamp, method, path, protocol, status code, response size, referrer, and user agent. GoBlog omits client IP addresses for privacy (the host field is empty). `logFile` is a relative symlink to the active dated file (for example, `access.log.20261215`). Choose an unused path or an existing GoBlog log symlink. A single GoBlog process can own each log path at a time.
 
 Logs rotate at midnight UTC on the next write, and before a write would exceed `logMaxSize` (default 50 MB). Additional files for the same day have numeric suffixes (`.1`, `.2`, …). A single oversized entry stays intact. Set `logMaxSize` to `0` to disable size rotation.
 

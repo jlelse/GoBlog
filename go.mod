@@ -28,7 +28,6 @@ require (
 	github.com/gophertools/requests/v2 v2.26.0
 	github.com/goplus/ixgo v1.2.12
 	github.com/goplus/reflectx v1.8.6
-	github.com/gorilla/handlers v1.5.2
 	github.com/gorilla/sessions v1.4.0
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	github.com/jlaffaye/ftp v0.2.4
@@ -82,7 +81,6 @@ require (
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/dlclark/regexp2/v2 v2.14.0 // indirect
 	github.com/eclipse/paho.golang v0.24.0 // indirect
-	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
 	github.com/fxamacker/cbor/v2 v2.10.0 // indirect
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
