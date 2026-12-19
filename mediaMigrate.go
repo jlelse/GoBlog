@@ -5,9 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
 	"io"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
@@ -18,6 +18,7 @@ import (
 	"github.com/gophertools/requests/v2"
 	"github.com/kovidgoyal/imaging"
 	"github.com/samber/lo"
+	"go.goblog.app/app/pkgs/bufferpool"
 	"go.goblog.app/app/pkgs/phash"
 )
 
@@ -485,24 +486,106 @@ func (a *goBlog) migrationPrintGroup(g *migrationGroup, preview bool) {
 	}
 }
 
+const (
+	migrationPreviewColumns = 40
+	migrationPreviewRows    = 20
+)
+
 func (a *goBlog) migrationPreviewFile(fileURL string) {
-	if _, err := exec.LookPath("timg"); err != nil {
+	buf := bufferpool.Get()
+	defer bufferpool.Put(buf)
+	if err := requests.URL(fileURL).Client(a.httpClient).ToWriter(buf).Fetch(context.Background()); err != nil {
+		fmt.Fprintf(os.Stderr, "Preview fetch error: %v\n", err)
 		return
 	}
-	pr, pw := io.Pipe()
-	go func() {
-		err := requests.URL(fileURL).Client(a.httpClient).ToWriter(pw).Fetch(context.Background())
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Preview fetch error: %v\n", err)
+	img, err := imaging.Decode(buf, imaging.AutoOrientation(true))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Preview decode error: %v\n", err)
+		return
+	}
+	buf.Reset()
+	renderTerminalImagePreview(buf, img, migrationPreviewColumns, migrationPreviewRows)
+	if _, err := os.Stdout.Write(buf.Bytes()); err != nil {
+		fmt.Fprintf(os.Stderr, "Preview render error: %v\n", err)
+	}
+}
+
+func writeTerminalImagePreview(w io.Writer, img image.Image, maxCols, maxRows int) error {
+	out := bufferpool.Get()
+	defer bufferpool.Put(out)
+	renderTerminalImagePreview(out, img, maxCols, maxRows)
+	_, err := w.Write(out.Bytes())
+	return err
+}
+
+func renderTerminalImagePreview(out *bytes.Buffer, img image.Image, maxCols, maxRows int) {
+	if maxCols <= 0 || maxRows <= 0 {
+		return
+	}
+	preview := img
+	bounds := img.Bounds()
+	if bounds.Dx() > maxCols || bounds.Dy() > maxRows*2 {
+		preview = imaging.Fit(img, maxCols, maxRows*2, imaging.Lanczos)
+		bounds = preview.Bounds()
+	}
+	width, height := bounds.Dx(), bounds.Dy()
+	rows := (height + 1) / 2
+	out.Grow(rows * (width*41 + 5))
+	var cell [64]byte
+	for y := 0; y < height; y += 2 {
+		for x := range width {
+			r1, g1, b1 := previewPixel(preview, bounds.Min.X+x, bounds.Min.Y+y)
+			var r2, g2, b2 uint8
+			if y+1 < height {
+				r2, g2, b2 = previewPixel(preview, bounds.Min.X+x, bounds.Min.Y+y+1)
+			}
+			n := copy(cell[:], "\x1b[38;2;")
+			n = len(appendPreviewColor(cell[:n], r1, g1, b1))
+			n += copy(cell[n:], "m\x1b[48;2;")
+			n = len(appendPreviewColor(cell[:n], r2, g2, b2))
+			n += copy(cell[n:], "m▀")
+			out.Write(cell[:n])
 		}
-		pw.CloseWithError(err)
-	}()
-	cmd := exec.CommandContext(context.Background(), "timg", "-g", "40x20", "-") //nolint:gosec
-	cmd.Stdin = pr
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	_ = cmd.Run()
-	pr.Close()
+		out.WriteString("\x1b[0m\n")
+	}
+}
+
+func appendPreviewColor(dst []byte, r, g, b uint8) []byte {
+	dst = strconv.AppendUint(dst, uint64(r), 10)
+	dst = append(dst, ';')
+	dst = strconv.AppendUint(dst, uint64(g), 10)
+	dst = append(dst, ';')
+	return strconv.AppendUint(dst, uint64(b), 10)
+}
+
+func previewPixel(img image.Image, x, y int) (uint8, uint8, uint8) {
+	switch img := img.(type) {
+	case *image.NRGBA:
+		i := img.PixOffset(x, y)
+		p := img.Pix[i : i+4]
+		if p[3] == 255 {
+			return p[0], p[1], p[2]
+		}
+		return premultiply8(p[0], p[3]), premultiply8(p[1], p[3]), premultiply8(p[2], p[3])
+	case *image.RGBA:
+		i := img.PixOffset(x, y)
+		p := img.Pix[i : i+4]
+		return p[0], p[1], p[2]
+	default:
+		r, g, b, _ := img.At(x, y).RGBA()
+		return uint8(r >> 8), uint8(g >> 8), uint8(b >> 8)
+	}
+}
+
+func premultiply8(c, a uint8) uint8 {
+	if a == 0 {
+		return 0
+	}
+	v := uint32(c)
+	v |= v << 8
+	v *= uint32(a)
+	v /= 0xff
+	return uint8(v >> 8)
 }
 
 func migrationMinDistance(a, b *migrationFile) int {

@@ -271,8 +271,7 @@ func syncDir(f *os.File) error {
 }
 
 func isUnsupportedLinkError(err error) bool {
-	var linkErr *os.LinkError
-	if !errors.As(err, &linkErr) {
+	if _, ok := errors.AsType[*os.LinkError](err); !ok {
 		return false
 	}
 	if errors.Is(err, errors.ErrUnsupported) || errors.Is(err, fs.ErrPermission) {
@@ -282,8 +281,7 @@ func isUnsupportedLinkError(err error) bool {
 		windowsInvalidFunction = syscall.Errno(1)
 		unixCrossDeviceLink    = syscall.Errno(18)
 	)
-	var errno syscall.Errno
-	if errors.As(err, &errno) {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
 		// These permanent link failures have no portable sentinel error.
 		return errno == windowsInvalidFunction || errno == unixCrossDeviceLink
 	}

@@ -383,7 +383,7 @@ If you have existing media files that are duplicated (e.g., original uploads alo
 | `--discover-only` | Only discover and group files, don't process them |
 | `--threshold N` | Maximum perceptual hash distance to consider files similar (default: 10) |
 | `--limit N` | Process at most N groups |
-| `--preview` | Show image previews using timg (requires timg in PATH) |
+| `--preview` | Show image previews in the terminal |
 
 ### Notes
 

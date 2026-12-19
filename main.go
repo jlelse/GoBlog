@@ -499,7 +499,7 @@ Examples:
 	migrateCmd.Flags().Int("threshold", 10, "max Hamming distance for grouping")
 	migrateCmd.Flags().Bool("discover-only", false, "only show discovered pairs, make no changes")
 	migrateCmd.Flags().Int("limit", 0, "process at most N groups")
-	migrateCmd.Flags().Bool("preview", false, "show image previews using timg (requires timg in PATH)")
+	migrateCmd.Flags().Bool("preview", false, "show image previews in the terminal")
 	mediaCmd.AddCommand(migrateCmd)
 
 	optimizeCmd := &cobra.Command{

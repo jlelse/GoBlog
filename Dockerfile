@@ -37,7 +37,8 @@ EXPOSE 8080
 CMD ["GoBlog"]
 HEALTHCHECK --interval=1m --timeout=10s CMD GoBlog healthcheck
 ENV GOMEMLIMIT=100MiB
-RUN apk add --no-cache tzdata tor sqlite-libs
+RUN apk add --no-cache tzdata tor sqlite-libs \
+ && rm -rf /usr/share/tor
 COPY templates/ /app/templates/
 
 FROM runtime AS base
@@ -46,5 +47,5 @@ COPY --from=build /app/GoBlog /bin/
 
 FROM runtime AS tools
 
-RUN apk add --no-cache curl bash git timg sqlite
+RUN apk add --no-cache curl bash git sqlite
 COPY --from=base /bin/GoBlog /bin/
