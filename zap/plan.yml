@@ -1,0 +1,30 @@
+env:
+  contexts:
+    - name: GoBlog
+      urls:
+        - "${TARGET}"
+  parameters:
+    failOnError: true
+    progressToStdout: true
+
+jobs:
+  - type: passiveScan-config
+    parameters:
+      scanOnlyInScope: true
+  - type: spider
+    parameters:
+      maxDuration: 1
+  - type: spiderClient
+    parameters:
+      browserId: firefox-headless
+      numberOfBrowsers: 1
+      scopeCheck: Strict
+      maxDuration: 2
+  - type: passiveScan-wait
+  - type: report
+    parameters:
+      template: traditional-html
+      reportDir: /zap/wrk
+      reportFile: baseline.html
+    sites:
+      - "${TARGET}"
