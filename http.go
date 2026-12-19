@@ -125,7 +125,7 @@ func (a *goBlog) startServer() (err error) {
 		servers.Wait()
 		a.closeHTTPLog()
 	})
-	s.Addr = ":" + strconv.Itoa(a.cfg.Server.Port)
+	s.Addr = net.JoinHostPort(a.cfg.Server.listenHost, strconv.Itoa(a.cfg.Server.Port))
 	if a.cfg.Server.PublicHTTPS {
 		s.TLSConfig = a.getCertManager().TLSConfig()
 		err = s.ListenAndServeTLS("", "")

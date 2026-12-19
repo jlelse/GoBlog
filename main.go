@@ -62,6 +62,8 @@ func main() {
 	rootCmd.PersistentFlags().String("cpuprofile", "", "write CPU profile to file")
 	rootCmd.PersistentFlags().String("memprofile", "", "write memory profile to file")
 	rootCmd.PersistentFlags().String("config", "", "use a specific config file")
+	rootCmd.Flags().String("demo", "", "run a local in-memory demo using the specified demo directory")
+	rootCmd.MarkFlagsMutuallyExclusive("config", "demo")
 
 	// Healthcheck command
 	rootCmd.AddCommand(&cobra.Command{
@@ -585,6 +587,10 @@ func initializeApp(cmd *cobra.Command) *goBlog {
 		ssrfHTTPClient: newSSRFProtectedHTTPClient(),
 	}
 	configfile, _ := cmd.Flags().GetString("config")
+	demoDir, _ := cmd.Flags().GetString("demo")
+	if demoDir != "" {
+		configfile = filepath.Join(demoDir, "config.yml")
+	}
 	if err := app.loadConfigFile(configfile); err != nil {
 		app.logErrAndQuit("Failed to load config file", "err", err)
 		return nil
@@ -597,6 +603,12 @@ func initializeApp(cmd *cobra.Command) *goBlog {
 		// Reclaim excess logs before SQLite needs space for its WAL or migrations.
 		if err := app.initHTTPLog(); err != nil {
 			app.logErrAndQuit("Failed to initialize access log", "err", err)
+			return nil
+		}
+	}
+	if demoDir != "" {
+		if err := app.seedDemo(demoDir); err != nil {
+			app.logErrAndQuit("Failed to prepare demo", "err", err)
 			return nil
 		}
 	}

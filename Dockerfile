@@ -23,6 +23,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 
 FROM build AS test
 
+COPY demo/config.yml demo/seed.sql demo/*.gpx /app/demo/
 RUN go test -timeout 300s -failfast -cover ./...
 
 FROM alpine:3.25 AS runtime

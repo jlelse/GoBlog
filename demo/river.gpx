@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="GoBlog demo" xmlns="http://www.topografix.com/GPX/1/1">
+  <metadata><name>Folly Bridge to Grandpont</name></metadata>
+  <wpt lat="51.74864" lon="-1.25743"><name>Folly Bridge</name></wpt>
+  <trk><trkseg>
+    <trkpt lat="51.74864" lon="-1.25743"><ele>58</ele><time>2025-06-08T09:00:00Z</time></trkpt>
+    <trkpt lat="51.74834" lon="-1.25925"><ele>59</ele><time>2025-06-08T09:02:00Z</time></trkpt>
+    <trkpt lat="51.74782" lon="-1.26089"><ele>57</ele><time>2025-06-08T09:04:00Z</time></trkpt>
+    <trkpt lat="51.74682" lon="-1.26248"><ele>58</ele><time>2025-06-08T09:06:00Z</time></trkpt>
+    <trkpt lat="51.74571" lon="-1.26319"><ele>60</ele><time>2025-06-08T09:08:00Z</time></trkpt>
+    <trkpt lat="51.74483" lon="-1.26352"><ele>57</ele><time>2025-06-08T09:10:00Z</time></trkpt>
+  </trkseg></trk>
+</gpx>

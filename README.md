@@ -199,6 +199,17 @@ See [`docs/cli.md`](docs/cli.md) for full reference.
 
 ---
 
+### Local demo
+
+Run the [local demo](demo/) from the repository root:
+
+```bash
+./demo/run.sh
+```
+
+Open http://localhost:18080. The demo starts with sample posts and a fresh
+in-memory database each time. The terminal shows the admin credentials.
+
 ## Getting Help
 
 - **Repository**: [github.com/jlelse/GoBlog](https://github.com/jlelse/GoBlog)

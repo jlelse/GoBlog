@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="GoBlog demo" xmlns="http://www.topografix.com/GPX/1/1">
+  <metadata><name>Port Meadow loop</name></metadata>
+  <trk><trkseg>
+    <trkpt lat="51.76694" lon="-1.28275"><ele>60</ele><time>2025-06-12T06:00:00Z</time></trkpt>
+    <trkpt lat="51.76783" lon="-1.28520"><ele>61</ele><time>2025-06-12T06:03:00Z</time></trkpt>
+    <trkpt lat="51.76919" lon="-1.28605"><ele>59</ele><time>2025-06-12T06:05:00Z</time></trkpt>
+    <trkpt lat="51.77008" lon="-1.28433"><ele>60</ele><time>2025-06-12T06:07:00Z</time></trkpt>
+    <trkpt lat="51.76951" lon="-1.28281"><ele>62</ele><time>2025-06-12T06:09:00Z</time></trkpt>
+    <trkpt lat="51.76845" lon="-1.28179"><ele>61</ele><time>2025-06-12T06:11:00Z</time></trkpt>
+    <trkpt lat="51.76694" lon="-1.28275"><ele>60</ele><time>2025-06-12T06:14:00Z</time></trkpt>
+  </trkseg></trk>
+</gpx>

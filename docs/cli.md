@@ -8,6 +8,10 @@ GoBlog provides several CLI commands for administration and maintenance. You can
 ./GoBlog --config ./config/config.yml
 ```
 
+For a local demo, use `./demo/run.sh`. It builds GoBlog and runs it with
+`--demo <directory>` to load the sample configuration and seed an in-memory
+database. The `--demo` and `--config` flags are mutually exclusive.
+
 ## Setup User Credentials
 
 ```bash

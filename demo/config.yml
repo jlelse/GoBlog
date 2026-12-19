@@ -1,0 +1,36 @@
+database:
+  file: "file::memory:?cache=shared"
+
+server:
+  port: 18080
+  publicAddress: http://localhost:18080
+  securityHeaders: true
+
+webmention:
+  disableSending: true
+
+blogs:
+  default:
+    path: /
+    lang: en
+    pagination: 5
+    map:
+      enabled: true
+      title: Oxford walks and places
+    taxonomies:
+      - name: tags
+        title: Tags
+    search:
+      enabled: true
+      title: Search
+    blogStats:
+      enabled: true
+      title: Statistics
+    comments:
+      enabled: true
+    randomPost:
+      enabled: true
+      path: /random
+    onThisDay:
+      enabled: true
+      path: /onthisday

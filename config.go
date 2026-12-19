@@ -68,6 +68,7 @@ type configServer struct {
 	Tor                bool     `mapstructure:"tor"`
 	SecurityHeaders    bool     `mapstructure:"securityHeaders"`
 	CSPDomains         []string `mapstructure:"cspDomains"`
+	listenHost         string
 	publicHost         string
 	publicHostPort     string
 	shortPublicHost    string
