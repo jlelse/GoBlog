@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,13 +30,81 @@ func Test_vectorMapCSP(t *testing.T) {
 	require.NoError(t, app.initConfig(false))
 	app.cfg.MapTiles = &configMapTiles{Vector: true}
 
-	csp := newCSPBuilder(app).build()
+	csp := newCSPBuilder(app).policy().value
+	assert.Contains(t, csp, "base-uri 'none';")
+	assert.Contains(t, csp, "form-action 'self'")
 	assert.Contains(t, csp, "worker-src 'self'")
 	assert.Contains(t, csp, "img-src 'self' data: blob:")
 	assert.Contains(t, csp, "'sha256-"+bundleHashes["maplibre/maplibre-gl.js"]+"'")
 	assert.NotContains(t, csp, "unsafe-inline")
 	assert.NotContains(t, csp, "unsafe-eval")
 	assert.NotContains(t, csp, "style-src-attr")
+}
+
+func TestFormRedirectPolicy(t *testing.T) {
+	app := &goBlog{cfg: createDefaultTestConfig(t)}
+	handler := app.securityHeaders(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	policy := app.csp.policy().value
+	for _, target := range []string{
+		"https://*.example", "https://example.org;script-src", "https://a,b.example",
+		"https://[invalid]/", "http://[fe80::1%25eth0]/", "https://dev_host.example",
+		"javascript:alert(1)", "org.ex+ample:/callback",
+	} {
+		rec := httptest.NewRecorder()
+		rec.Header().Set(cspHeader, policy)
+		app.allowFormRedirects(rec, target)
+		assert.Equal(t, policy, rec.Header().Get(cspHeader))
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	app.allowFormRedirects(rec, "https://client.example:8443/callback?query=1", "org.example.reader:/callback")
+	assert.Equal(t, "form-action 'self' https://client.example:8443 org.example.reader:; "+app.csp.policy().base, rec.Header().Get(cspHeader))
+	assert.Equal(t, policy, app.csp.policy().value)
+	assert.Equal(t, "https://xn--bcher-kva.example:8443", formRedirectSource("https://bücher.example:8443/callback").String())
+	loopback := formRedirectSource("http://[::1]:8080/callback")
+	require.NotNil(t, loopback)
+	assert.Equal(t, "http://[::1]:8080", loopback.String())
+
+	rec.Header().Set(cspHeader, "form-action 'none'")
+	app.allowFormRedirects(rec, "https://client.example")
+	assert.Equal(t, "form-action 'none'", rec.Header().Get(cspHeader))
+}
+
+func TestBrowserFormProtection(t *testing.T) {
+	blog := createDefaultBlog()
+	blog.Comments = &configComments{Enabled: true}
+	blog.Contact = &configContact{Enabled: true}
+	blog.reactionsEnabled.Store(true)
+	app := seoTestApp(t, map[string]*configBlog{"default": blog})
+	for _, tc := range []struct{ path, body string }{
+		{"/comment", "name=Sam"},
+		{"/contact", "name=Sam"},
+		{"/-/reactions", "path=/posts/test"},
+		{"/editor", ""},
+		{oidcLoginPath, ""},
+		{"/", "loginaction=login"},
+		{"/", "loginaction=restore"},
+		{"/comment", "captchaaction=captcha"},
+	} {
+		for _, header := range []string{"Origin", "Sec-Fetch-Site"} {
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if header == "Origin" {
+				req.Header.Set(header, "https://other.example")
+			} else {
+				req.Header.Set(header, "cross-site")
+			}
+			rec := httptest.NewRecorder()
+			app.d.ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusForbidden, rec.Code, "%s %s", tc.path, header)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "https://blog.example/comment", nil)
+	req.Header.Set("Origin", "https://blog.example")
+	rec := httptest.NewRecorder()
+	app.d.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code, "same-origin comments should reach the captcha")
 }
 
 func Test_fixHTTPHandler(t *testing.T) {

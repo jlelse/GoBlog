@@ -22,6 +22,7 @@ import (
 
 const (
 	contentType  = "Content-Type"
+	cspHeader    = "Content-Security-Policy"
 	userAgent    = "User-Agent"
 	appUserAgent = "GoBlog/1.0"
 

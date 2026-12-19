@@ -365,7 +365,7 @@ func (a *goBlog) renderSearch(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 			}
 			hb.WriteElementOpen("hr")
 			// Form
-			hb.WriteElementOpen("form", "class", "fw p", "method", "post")
+			hb.WriteElementOpen("form", "class", "fw p", "method", "get")
 			// Search
 			args := []any{"type", "text", "name", "q", "required", ""}
 			if sc.Placeholder != "" {

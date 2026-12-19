@@ -110,10 +110,15 @@ func (a *goBlog) checkCaptcha(w http.ResponseWriter, r *http.Request) bool {
 	if r.PostFormValue("captchaaction") != "captcha" { //nolint:gosec
 		return false
 	}
+	if browserForms.Check(r) != nil {
+		a.serveError(w, r, "", http.StatusForbidden)
+		return true
+	}
 	// Prepare original request
 	bodyDecoder := base64.NewDecoder(base64.StdEncoding, strings.NewReader(r.PostFormValue("captchabody")))                  //nolint:gosec
 	origReq, _ := http.NewRequestWithContext(r.Context(), r.PostFormValue("captchamethod"), r.URL.RequestURI(), bodyDecoder) //nolint:gosec
-	headerDecoder := base64.NewDecoder(base64.StdEncoding, strings.NewReader(r.PostFormValue("captchaheaders")))             //nolint:gosec
+	origReq.Host = r.Host
+	headerDecoder := base64.NewDecoder(base64.StdEncoding, strings.NewReader(r.PostFormValue("captchaheaders"))) //nolint:gosec
 	_ = json.NewDecoder(headerDecoder).Decode(&origReq.Header)
 	// Get session
 	a.initSessionStores()

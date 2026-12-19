@@ -3,6 +3,7 @@ package main
 import (
 	"maps"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -14,7 +15,10 @@ import (
 	"github.com/tiptophelmet/cspolicy/directives/constraint"
 	"github.com/tiptophelmet/cspolicy/src"
 	"github.com/tiptophelmet/cspolicy/src/hashalg"
+	"golang.org/x/net/idna"
 )
+
+var browserForms = http.NewCrossOriginProtection()
 
 func noIndexHeader(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -45,14 +49,19 @@ func headAsGetHandler(next http.Handler) http.Handler {
 	})
 }
 
+func (a *goBlog) getCSPBuilder() *cspBuilder {
+	a.cspInit.Do(func() { a.csp = newCSPBuilder(a) })
+	return a.csp
+}
+
 // securityHeaders sets static security headers and the Content-Security-Policy.
 func (a *goBlog) securityHeaders(next http.Handler) http.Handler {
-	csp := newCSPBuilder(a)
+	csp := a.getCSPBuilder()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Strict-Transport-Security", "max-age=31536000;")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", csp.value())
+		w.Header().Set(cspHeader, csp.policy().value)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -71,12 +80,13 @@ type cspBuilder struct {
 	// cached holds the last built CSP keyed by asset version, while group collapses
 	// concurrent rebuilds of the same version.
 	cached atomic.Pointer[cspCache]
-	group  singleflightx.Group[uint64, string]
+	group  singleflightx.Group[uint64, *cspCache]
 }
 
 // cspCache is an immutable snapshot of a built CSP for a specific asset version.
 type cspCache struct {
 	version uint64
+	base    string
 	value   string
 }
 
@@ -122,30 +132,35 @@ func (a *goBlog) cspAllowedDomains() []string {
 	return slices.Sorted(maps.Keys(domains))
 }
 
-// value returns the CSP header value for the current assets, rebuilding and caching
+// policy returns the CSP for the current assets, rebuilding and caching
 // it only when the asset version changed.
-func (b *cspBuilder) value() string {
+func (b *cspBuilder) policy() *cspCache {
 	version := b.app.assetVersion.Load()
 	if cached := b.cached.Load(); cached != nil && cached.version == version {
-		return cached.value
+		return cached
 	}
 	// Assets changed (or not built yet): rebuild the CSP, deduplicating concurrent
 	// rebuilds for the same version. The result is a deterministic function of the
 	// version, so a concurrent rebuild racing us here is harmless.
-	value, _, _ := b.group.Do(version, func() (string, error) {
+	value, _, _ := b.group.Do(version, func() (*cspCache, error) {
 		if cached := b.cached.Load(); cached != nil && cached.version == version {
-			return cached.value, nil
+			return cached, nil
 		}
-		value := b.build()
-		b.cached.Store(&cspCache{version: version, value: value})
+		value := &cspCache{version: version, base: b.buildBase()}
+		value.value = value.withFormAction(src.Self())
+		b.cached.Store(value)
 		return value, nil
 	})
 	return value
 }
 
-// build assembles the full CSP from the precomputed source lists and the hashes of
+func (c *cspCache) withFormAction(sources ...src.SourceVal) string {
+	return cspolicy.Build(directives.FormAction(sources...), c.base)
+}
+
+// buildBase assembles the shared CSP from the precomputed source lists and the hashes of
 // all currently registered assets.
-func (b *cspBuilder) build() string {
+func (b *cspBuilder) buildBase() string {
 	a := b.app
 	a.assetMu.RLock()
 	defer a.assetMu.RUnlock()
@@ -175,11 +190,83 @@ func (b *cspBuilder) build() string {
 	}
 	return cspolicy.Build(
 		directives.DefaultSrc(b.defaultSrcList...),
+		directives.BaseURI(src.None()),
 		directives.ImgSrc(b.imgSrcList...),
 		directives.StyleSrc(styleSrcList...),
 		directives.ScriptSrc(scriptSrcList...),
 		directives.FrameAncestors(b.frameAncestors),
 		directives.WorkerSrc(src.Self()))
+}
+
+func formRedirectSource(target string) src.SourceVal {
+	u, err := url.Parse(target)
+	if err != nil {
+		return nil
+	}
+	switch {
+	case isHTTPURLParsed(u):
+		host := u.Hostname()
+		if strings.HasPrefix(u.Host, "[") {
+			ip, err := netip.ParseAddr(host)
+			if err != nil || !ip.Is6() || ip.Zone() != "" {
+				return nil
+			}
+			host = "[" + ip.String() + "]"
+		} else {
+			host, err = idna.Lookup.ToASCII(host)
+			if err != nil || host == "" {
+				return nil
+			}
+		}
+		if port := u.Port(); port != "" {
+			host += ":" + port
+		}
+		return src.Host(u.Scheme + "://" + host)
+	case target == "urn:ietf:wg:oauth:2.0:oob":
+		return src.Scheme("urn:")
+	case strings.Contains(u.Scheme, "."):
+		// Native apps use reverse-domain schemes (RFC 8252).
+		if _, err := idna.Registration.ToASCII(u.Scheme); err == nil {
+			return src.Scheme(u.Scheme + ":")
+		}
+	}
+	return nil
+}
+
+// Some browsers apply form-action to redirects after a form submission.
+func (a *goBlog) allowFormRedirects(w http.ResponseWriter, targets ...string) {
+	sources := []src.SourceVal{src.Self()}
+	for _, target := range targets {
+		if target == "" {
+			continue
+		}
+		if source := formRedirectSource(target); source != nil {
+			sources = append(sources, source)
+		}
+	}
+	if len(sources) > 1 {
+		a.setFormAction(w, sources...)
+	}
+}
+
+func (a *goBlog) setFormAction(w http.ResponseWriter, sources ...src.SourceVal) {
+	current := w.Header().Values(cspHeader)
+	if len(current) != 1 {
+		return
+	}
+	policy := a.getCSPBuilder().policy()
+	// Preserve the original header if middleware changed it or the asset hashes changed mid-request.
+	if current[0] == policy.value {
+		w.Header().Set(cspHeader, policy.withFormAction(sources...))
+	}
+}
+
+func (a *goBlog) remoteFollowFormPolicy(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The visitor chooses the destination instance when submitting this form.
+		a.setFormAction(w, src.Self(), src.Scheme("https:"))
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (a *goBlog) addOnionLocation(next http.Handler) http.Handler {

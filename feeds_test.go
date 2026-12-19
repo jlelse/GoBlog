@@ -54,6 +54,20 @@ func Test_feeds(t *testing.T) {
 	}
 }
 
+func BenchmarkAnonymousFeedCORS(b *testing.B) {
+	app := &goBlog{cfg: createDefaultTestConfig(b)}
+	handler := app.CORSHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	base := httptest.NewRequest(http.MethodGet, "/posts.rss", nil)
+	base.Header.Set("Origin", "https://reader.example")
+	w := &cspBenchmarkWriter{}
+	b.ReportAllocs()
+	for b.Loop() {
+		req := *base
+		handler.ServeHTTP(w, &req)
+		clear(w.Header())
+	}
+}
+
 func Test_feedCORS(t *testing.T) {
 	app := &goBlog{
 		cfg: createDefaultTestConfig(t),
@@ -96,6 +110,16 @@ func Test_feedCORS(t *testing.T) {
 		assert.Equal(t, http.StatusOK, rr.Code)
 		assert.Equal(t, "*", rr.Header().Get("Access-Control-Allow-Origin"))
 		assert.Equal(t, http.MethodGet, rr.Header().Get("Access-Control-Allow-Methods"))
+	})
+
+	t.Run("Authenticated feed has no public CORS", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/posts.rss", nil)
+		setLoggedIn(req, true)
+		req.Header.Set("Origin", "https://example.com")
+		rr := httptest.NewRecorder()
+		app.d.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+		assert.Empty(t, rr.Header().Get("Access-Control-Allow-Origin"))
 	})
 
 	t.Run("Non-feed path has no CORS", func(t *testing.T) {

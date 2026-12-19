@@ -140,6 +140,8 @@ When `securityHeaders: true` (auto-enabled with HTTPS), GoBlog sets these HTTP h
 
 The CSP allows:
 - **`default-src`**: `'self'`, `blob:`, plus configured domains
+- **`base-uri`**: `'none'` (prevents a `<base>` element from changing how relative URLs resolve)
+- **`form-action`**: `'self'` by default. Forms that redirect to an OIDC provider or validated OAuth client also allow the destination origin. OAuth supports `urn:` for out-of-band clients and reverse-domain schemes for native apps. The remote follow form allows HTTPS destinations chosen by the visitor.
 - **`img-src`**: `'self'`, `data:`, plus configured domains
 - **`style-src`**: SHA-256 hashes for CSS files, plus `cspDomains`
 - **`script-src`**: SHA-256 hashes for JS files, plus `cspDomains`
@@ -154,6 +156,18 @@ server:
     - media.example.com
     - cdn.example.com
 ```
+
+### Browser forms and public feeds
+
+GoBlog rejects cross-origin browser submissions to login, OAuth authorization,
+admin, comment, contact and reaction forms. It checks `Sec-Fetch-Site` or
+compares `Origin` with `Host`. Requests without either header are allowed.
+Reverse proxies should preserve the original `Host`. The public Webmention
+endpoint accepts cross-site submissions.
+
+Anonymous public feeds send `Access-Control-Allow-Origin: *` so web-based
+feed readers can fetch them without credentials. GoBlog omits this header
+for logged-in requests and private blogs.
 
 ## Reverse Proxy Setup
 

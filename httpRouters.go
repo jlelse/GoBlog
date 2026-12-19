@@ -30,11 +30,12 @@ func (a *goBlog) loginRouter(r chi.Router) {
 		r.With(bodylimit.BodyLimit(bodylimit.MB)).Post(webAuthnBasePath+"registration/begin", a.beginWebAuthnRegistration)
 		r.With(bodylimit.BodyLimit(bodylimit.MB)).Post(webAuthnBasePath+"registration/finish", a.finishWebAuthnRegistration)
 	})
-	r.With(bodylimit.BodyLimit(bodylimit.MB)).Post(webAuthnBasePath+"login/begin", a.beginWebAuthnLogin)
-	r.With(bodylimit.BodyLimit(bodylimit.MB)).Post(webAuthnBasePath+"login/finish", a.finishWebAuthnLogin)
+	login := r.With(browserForms.Handler, bodylimit.BodyLimit(bodylimit.MB))
+	login.Post(webAuthnBasePath+"login/begin", a.beginWebAuthnLogin)
+	login.Post(webAuthnBasePath+"login/finish", a.finishWebAuthnLogin)
 	// OIDC
-	r.With(bodylimit.BodyLimit(bodylimit.MB)).Get(oidcLoginPath, a.serveOIDCLogin)
-	r.With(bodylimit.BodyLimit(bodylimit.MB)).Post(oidcLoginPath, a.serveOIDCLogin)
+	login.Get(oidcLoginPath, a.serveOIDCLogin)
+	login.Post(oidcLoginPath, a.serveOIDCLogin)
 	r.Get(oidcCallbackPath, a.serveOIDCCallback)
 }
 
@@ -55,7 +56,7 @@ func (a *goBlog) activityPubRouter(r chi.Router) {
 		r.Route(activityPubBasePath, func(r chi.Router) {
 			r.With(bodylimit.BodyLimit(10*bodylimit.MB)).Post("/inbox/{blog}", a.apHandleInbox)
 			r.With(a.checkActivityStreamsRequest).Get("/followers/{blog}", a.apShowFollowers)
-			r.With(publicCache, a.CacheMiddleware).Get("/remote_follow/{blog}", a.apRemoteFollow)
+			r.With(a.remoteFollowFormPolicy, publicCache, a.CacheMiddleware).Get("/remote_follow/{blog}", a.apRemoteFollow)
 			r.With(bodylimit.BodyLimit(100*bodylimit.KB)).Post("/remote_follow/{blog}", a.apRemoteFollow)
 		})
 		r.Group(func(r chi.Router) {
@@ -159,7 +160,7 @@ func (a *goBlog) otherRoutesRouter(r chi.Router) {
 	// Reactions
 	if a.anyReactionsEnabled() {
 		r.Get("/reactions", a.getReactions)
-		r.With(bodylimit.BodyLimit(10*bodylimit.KB)).Post("/reactions", a.postReaction)
+		r.With(browserForms.Handler, bodylimit.BodyLimit(10*bodylimit.KB)).Post("/reactions", a.postReaction)
 	}
 
 	// Reload router
@@ -422,7 +423,7 @@ func (a *goBlog) blogCommentsRouter(conf *configBlog) func(r chi.Router) {
 					middleware.WithValue(pathKey, commentsPath),
 				)
 				r.With(publicCache, a.CacheMiddleware, noIndexHeader).Get("/{id:[0-9]+}", a.serveComment)
-				r.With(a.captchaMiddleware, bodylimit.BodyLimit(bodylimit.MB)).Post("/", a.createCommentFromRequest)
+				r.With(browserForms.Handler, a.captchaMiddleware, bodylimit.BodyLimit(bodylimit.MB)).Post("/", a.createCommentFromRequest)
 				r.Group(func(r chi.Router) {
 					// Admin
 					r.Use(a.authMiddleware)
@@ -487,7 +488,7 @@ func (a *goBlog) blogContactRouter(conf *configBlog) func(r chi.Router) {
 			r.Route(contactPath, func(r chi.Router) {
 				r.Use(a.privateModeHandler, publicCache, a.CacheMiddleware)
 				r.Get("/", a.serveContactForm)
-				r.With(a.captchaMiddleware, bodylimit.BodyLimit(bodylimit.MB)).Post("/", a.sendContactSubmission)
+				r.With(browserForms.Handler, a.captchaMiddleware, bodylimit.BodyLimit(bodylimit.MB)).Post("/", a.sendContactSubmission)
 			})
 		}
 	}

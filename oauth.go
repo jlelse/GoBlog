@@ -133,6 +133,7 @@ func (a *goBlog) oauthShowAuthorize(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	appName, appWebsite := a.lookupOAuthAppNameAndWebsite(clientID)
 	_, bc := a.getBlog(r)
+	a.allowFormRedirects(w, redirectURI)
 	a.render(w, r, a.renderOAuthAuthorize, &renderData{
 		Blog: bc,
 		Data: &oauthAuthorizeData{

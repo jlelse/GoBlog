@@ -46,6 +46,9 @@ func (a *goBlog) settingsRevokeApp(w http.ResponseWriter, r *http.Request) {
 
 func (a *goBlog) serveSettings(w http.ResponseWriter, r *http.Request) {
 	blog, bc := a.getBlog(r)
+	if client := a.getOIDCClientForRequest(r); client != nil {
+		a.allowFormRedirects(w, client.config.Endpoint.AuthURL)
+	}
 
 	sections := lo.Values(bc.Sections)
 	sort.Slice(sections, func(i, j int) bool { return sections[i].Name < sections[j].Name })

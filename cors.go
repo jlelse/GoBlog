@@ -20,6 +20,10 @@ var publicCORS = cors.Handler(cors.Options{
 func (a *goBlog) CORSHandler(next http.Handler) http.Handler {
 	handler := publicCORS(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a.isPrivate() || a.isLoggedIn(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Expose-Headers", "ETag")
 		handler.ServeHTTP(w, r)

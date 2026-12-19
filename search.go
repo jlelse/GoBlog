@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"path"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -32,12 +33,10 @@ func (a *goBlog) serveSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *goBlog) serveSearchResult(w http.ResponseWriter, r *http.Request) {
-	var searchParamValue, decodedSearch string
-	// Get search parameter from path
-	searchParamValue = chi.URLParam(r, "search")
-	if searchParamValue != "" {
-		// Decode and sanitize search
-		decodedSearch = cleanHTMLText(searchDecode(searchParamValue))
+	searchParamValue, decodedSearch := searchQuery(chi.URLParam(r, "search"))
+	if decodedSearch == "" {
+		a.serveError(w, r, "Invalid search query", http.StatusBadRequest)
+		return
 	}
 	// Serve index
 	a.serveIndex(w, r.WithContext(context.WithValue(r.Context(), indexConfigKey, &indexConfig{
@@ -46,12 +45,23 @@ func (a *goBlog) serveSearchResult(w http.ResponseWriter, r *http.Request) {
 	})))
 }
 
+func searchQuery(encoded string) (canonical, query string) {
+	raw := searchDecode(encoded)
+	query = cleanHTMLText(raw)
+	if query != raw || strings.ContainsAny(encoded, "\r\n") {
+		return searchEncode(query), query
+	}
+	return encoded, query
+}
+
 func searchEncode(search string) string {
 	return base64.URLEncoding.EncodeToString([]byte(search))
 }
 
+var strictSearchEncoding = base64.URLEncoding.Strict()
+
 func searchDecode(encoded string) string {
-	db, err := base64.URLEncoding.DecodeString(encoded)
+	db, err := strictSearchEncoding.DecodeString(encoded)
 	if err != nil {
 		return ""
 	}

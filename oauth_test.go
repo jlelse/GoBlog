@@ -17,6 +17,55 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestOAuthFormRedirectPolicy(t *testing.T) {
+	app := seoTestApp(t, nil)
+	handler := app.securityHeaders(app.d)
+	redirects := []string{"https://reader.example/cb", "urn:ietf:wg:oauth:2.0:oob", "http://[::1]:8080/callback", "https://[2001:db8::1]/cb"}
+	id, err := app.db.oauthCreateApp("Reader", "secret", strings.Join(redirects, "\n"), "read", "")
+	require.NoError(t, err)
+	for _, tc := range []struct{ uri, source string }{
+		{"https://reader.example/cb", " https://reader.example"},
+		{"urn:ietf:wg:oauth:2.0:oob", " urn:"},
+		{"http://[::1]:8080/callback", " http://[::1]:8080"},
+		{"https://[2001:db8::1]/cb", " https://[2001:db8::1]"},
+		{"https://unregistered.example/cb", ""},
+	} {
+		t.Run(tc.uri, func(t *testing.T) {
+			form := url.Values{"client_id": {id}, "redirect_uri": {tc.uri}, "response_type": {"code"}}
+			get := httptest.NewRequest(http.MethodGet, oauthAuthorizePath+"?"+form.Encode(), nil)
+			post := httptest.NewRequest(http.MethodPost, oauthAuthorizePath, strings.NewReader(form.Encode()))
+			post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			for _, req := range []*http.Request{get, post} {
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				if req == post {
+					require.Contains(t, rec.Body.String(), "loginform")
+				}
+				assert.Contains(t, rec.Header().Get(cspHeader), "form-action 'self'"+tc.source+";", req.Method)
+			}
+		})
+	}
+}
+
+func TestOAuthLoginWithoutPriorFormParsing(t *testing.T) {
+	app := seoTestApp(t, nil)
+	form := url.Values{
+		"client_id":      {"https://reader.example/"},
+		"redirect_uri":   {"https://reader.example/cb"},
+		"code_challenge": {"challenge"},
+	}
+	req := httptest.NewRequest(http.MethodPost, oauthAuthorizePath, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	app.securityHeaders(app.authMiddleware(http.NotFoundHandler())).ServeHTTP(rec, req)
+	require.Contains(t, rec.Header().Get(cspHeader), "form-action 'self' https://reader.example")
+	doc, err := goquery.NewDocumentFromReader(rec.Body)
+	require.NoError(t, err)
+	body, err := base64.StdEncoding.DecodeString(doc.Find(`input[name="loginbody"]`).AttrOr("value", ""))
+	require.NoError(t, err)
+	assert.Equal(t, form.Encode(), string(body))
+}
+
 func Test_oauthMetadata(t *testing.T) {
 	app := &goBlog{
 		cfg: createDefaultTestConfig(t),

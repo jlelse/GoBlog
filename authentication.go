@@ -62,6 +62,9 @@ func (a *goBlog) totpEnabled() bool {
 
 // Check if cookie is known and logged in
 func (a *goBlog) checkLoginCookie(r *http.Request) bool {
+	if len(r.Header["Cookie"]) == 0 {
+		return false
+	}
 	a.initSessionStores()
 	ses, err := a.loginSessions.Get(r, "l")
 	if err == nil && ses != nil {
@@ -74,11 +77,23 @@ func (a *goBlog) checkLoginCookie(r *http.Request) bool {
 
 // Middleware to force login
 func (a *goBlog) authMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return browserForms.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Check if already logged in
 		if a.isLoggedIn(r) {
 			next.ServeHTTP(w, r)
 			return
+		}
+		var oauthRedirect, oidcRedirect string
+		// Parse before encoding consumes the body. Login replays the POST and its redirect.
+		if r.Method == http.MethodPost && r.URL.Path == oauthAuthorizePath && w.Header().Get(cspHeader) != "" {
+			if err := r.ParseForm(); err != nil { //nolint:gosec
+				a.serveError(w, r, "Invalid authorization form", http.StatusBadRequest)
+				return
+			}
+			redirectURI := r.Form.Get("redirect_uri")
+			if redirectURI != "" && a.getOAuthApp(r.Form.Get("client_id"), redirectURI) == nil {
+				oauthRedirect = redirectURI
+			}
 		}
 		// Encode original request
 		headerBuffer, bodyBuffer := bufferpool.Get(), bufferpool.Get()
@@ -106,6 +121,10 @@ func (a *goBlog) authMiddleware(next http.Handler) http.Handler {
 		// Render login form
 		w.Header().Set(cacheControl, "no-store,max-age=0")
 		w.Header().Set("X-Robots-Tag", "noindex")
+		if client := a.getOIDCClientForRequest(r); client != nil {
+			oidcRedirect = client.config.Endpoint.AuthURL
+		}
+		a.allowFormRedirects(w, oauthRedirect, oidcRedirect)
 		a.render(w, r, a.renderLogin, &renderData{
 			Data: &loginRenderData{
 				loginMethod:  r.Method,
@@ -114,7 +133,7 @@ func (a *goBlog) authMiddleware(next http.Handler) http.Handler {
 				totp:         a.totpEnabled(),
 			},
 		})
-	})
+	}))
 }
 
 // Middleware to check if the request is a login request
@@ -134,7 +153,12 @@ func (a *goBlog) checkLogin(w http.ResponseWriter, r *http.Request) bool {
 	if !strings.Contains(r.Header.Get(contentType), contenttype.WWWForm) {
 		return false
 	}
-	switch r.PostFormValue("loginaction") { //nolint:gosec
+	action := r.PostFormValue("loginaction") //nolint:gosec
+	if action != "" && browserForms.Check(r) != nil {
+		a.serveError(w, r, "", http.StatusForbidden)
+		return true
+	}
+	switch action {
 	case "login":
 		return a.checkCredentialsLogin(w, r)
 	case "restore":
@@ -234,7 +258,8 @@ func (a *goBlog) prepareAndServeOriginalRequest(w http.ResponseWriter, r *http.R
 	// Prepare original request
 	bodyDecoder := base64.NewDecoder(base64.StdEncoding, strings.NewReader(r.PostFormValue("loginbody")))           //nolint:gosec
 	origReq, _ := http.NewRequestWithContext(r.Context(), r.PostFormValue("loginmethod"), originalURL, bodyDecoder) //nolint:gosec
-	headerDecoder := base64.NewDecoder(base64.StdEncoding, strings.NewReader(r.PostFormValue("loginheaders")))      //nolint:gosec
+	origReq.Host = r.Host
+	headerDecoder := base64.NewDecoder(base64.StdEncoding, strings.NewReader(r.PostFormValue("loginheaders"))) //nolint:gosec
 	_ = json.NewDecoder(headerDecoder).Decode(&origReq.Header)
 	// Serve original request
 	setLoggedIn(origReq, true)

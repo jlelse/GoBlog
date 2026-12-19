@@ -46,6 +46,8 @@ type goBlog struct {
 	// assetVersion is incremented whenever assets change, so caches that depend on
 	// them (like the CSP header) can invalidate.
 	assetVersion atomic.Uint64
+	csp          *cspBuilder
+	cspInit      sync.Once
 	// ACME certificate manager
 	certMgr     *certManager
 	certMgrInit sync.Once
