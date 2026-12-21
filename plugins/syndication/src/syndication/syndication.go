@@ -14,9 +14,9 @@ type plugin struct {
 }
 
 // GetPlugin returns the syndication plugin instance.
-func GetPlugin() (plugintypes.SetConfig, plugintypes.SetApp, plugintypes.UI2) {
+func GetPlugin() (plugintypes.SetConfig, plugintypes.SetApp, plugintypes.UI2, plugintypes.UIFilter) {
 	p := &plugin{}
-	return p, p, p
+	return p, p, p, p
 }
 
 func (p *plugin) SetApp(app plugintypes.App) {
@@ -32,9 +32,18 @@ func (p *plugin) SetConfig(config map[string]any) {
 	}
 }
 
+func (p *plugin) ShouldRender(rc plugintypes.RenderContext) bool {
+	post := rc.GetPost()
+	if post == nil {
+		return false
+	}
+	syndicationLinks, ok := post.GetParameters()[p.parameterName]
+	return ok && len(syndicationLinks) > 0
+}
+
 func (p *plugin) RenderWithDocument(rc plugintypes.RenderContext, doc *goquery.Document) {
-	post, err := p.app.GetPost(rc.GetPath())
-	if err != nil || post == nil {
+	post := rc.GetPost()
+	if post == nil {
 		return
 	}
 	syndicationLinks, ok := post.GetParameters()[p.parameterName]

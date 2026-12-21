@@ -11,9 +11,9 @@ import (
 )
 
 // GetPlugin returns the webrings plugin instance.
-func GetPlugin() (plugintypes.SetConfig, plugintypes.UIFooter) {
+func GetPlugin() (plugintypes.SetConfig, plugintypes.UIFooter, plugintypes.UIFilter) {
 	p := &plugin{}
-	return p, p
+	return p, p, p
 }
 
 type plugin struct {
@@ -22,6 +22,31 @@ type plugin struct {
 
 func (p *plugin) SetConfig(config map[string]any) {
 	p.config = config
+}
+
+func (p *plugin) ShouldRender(rc plugintypes.RenderContext) bool {
+	blog := rc.GetBlog()
+	if blog == "" {
+		return false
+	}
+	blogWebrings, ok := p.config[blog].([]any)
+	if !ok {
+		return false
+	}
+	for _, webringAny := range blogWebrings {
+		webring, ok := webringAny.(map[string]any)
+		if !ok {
+			continue
+		}
+		_, titleOk := unwrapToString(webring["title"])
+		_, linkOk := unwrapToString(webring["link"])
+		_, prevOk := unwrapToString(webring["prev"])
+		_, nextOk := unwrapToString(webring["next"])
+		if titleOk && (linkOk || prevOk || nextOk) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *plugin) RenderFooter(rc plugintypes.RenderContext, doc *goquery.Document) {

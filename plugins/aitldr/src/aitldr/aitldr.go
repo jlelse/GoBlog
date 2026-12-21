@@ -29,10 +29,11 @@ func GetPlugin() (
 	plugintypes.SetConfig, plugintypes.SetApp,
 	plugintypes.PostCreatedHook,
 	plugintypes.UIPost, plugintypes.UI2,
-	plugintypes.Routes,
+	plugintypes.Routes, plugintypes.UIFilter,
 ) {
 	p := &plugin{}
-	return p, p, p, p, p, p
+	postHandler := postPlugin{p: p}
+	return p, p, p, postHandler, documentPlugin{p: p}, p, postHandler
 }
 
 func (p *plugin) SetApp(app plugintypes.App) {
@@ -99,6 +100,35 @@ func (p *plugin) handleDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 const postParam = "aitldr"
+
+type postPlugin struct {
+	p *plugin
+}
+
+func (h postPlugin) ShouldRender(rc plugintypes.RenderContext) bool {
+	post := rc.GetPost()
+	if post == nil {
+		return false
+	}
+	return rc.IsLoggedIn() || post.GetFirstParameterValue(postParam) != ""
+}
+
+func (h postPlugin) RenderPost(renderContext plugintypes.RenderContext, post plugintypes.Post, doc *goquery.Document) {
+	h.p.RenderPost(renderContext, post, doc)
+}
+
+type documentPlugin struct {
+	p *plugin
+}
+
+func (h documentPlugin) ShouldRender(rc plugintypes.RenderContext) bool {
+	post := rc.GetPost()
+	return post != nil && post.GetFirstParameterValue(postParam) != ""
+}
+
+func (h documentPlugin) RenderWithDocument(renderContext plugintypes.RenderContext, doc *goquery.Document) {
+	h.p.RenderWithDocument(renderContext, doc)
+}
 
 func (p *plugin) RenderPost(renderContext plugintypes.RenderContext, post plugintypes.Post, doc *goquery.Document) {
 	tldr := post.GetFirstParameterValue(postParam)

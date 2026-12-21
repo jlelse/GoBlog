@@ -248,11 +248,47 @@ content`)
 		hb.WriteElementClose("main")
 	}, &renderData{
 		BlogString: app.cfg.DefaultBlog,
+		Data:       p,
 	})
 
 	body := rr.Body.String()
 	assert.Contains(t, body, `class="u-syndication hide"`)
 	assert.Contains(t, body, "https://example.com/post")
+}
+
+func TestEmbeddedPluginAitldrFilter(t *testing.T) {
+	app := &goBlog{
+		cfg: createDefaultTestConfig(t),
+	}
+	app.cfg.Plugins = []*configPlugin{
+		{Path: "embedded:aitldr", Import: "aitldr"},
+	}
+	require.NoError(t, app.initConfig(false))
+	require.NoError(t, app.initPlugins())
+
+	postPlugins := app.getPlugins(pluginUIPostType)
+	require.Len(t, postPlugins, 1)
+	postFilter, ok := postPlugins[0].(plugintypes.UIFilter)
+	require.True(t, ok)
+
+	ui2Plugins := app.getPlugins(pluginUI2Type)
+	require.Len(t, ui2Plugins, 1)
+	ui2Filter, ok := ui2Plugins[0].(plugintypes.UIFilter)
+	require.True(t, ok)
+
+	noSummary := &post{Parameters: map[string][]string{}}
+	withSummary := &post{Parameters: map[string][]string{"aitldr": {"summary"}}}
+
+	assert.True(t, postFilter.ShouldRender(&pluginRenderContext{loggedIn: true, post: noSummary}))
+	assert.False(t, ui2Filter.ShouldRender(&pluginRenderContext{loggedIn: true, post: noSummary}))
+	assert.False(t, postFilter.ShouldRender(&pluginRenderContext{loggedIn: false, post: noSummary}))
+	assert.False(t, ui2Filter.ShouldRender(&pluginRenderContext{loggedIn: false, post: noSummary}))
+	assert.True(t, postFilter.ShouldRender(&pluginRenderContext{loggedIn: true, post: withSummary}))
+	assert.True(t, ui2Filter.ShouldRender(&pluginRenderContext{loggedIn: true, post: withSummary}))
+	assert.True(t, postFilter.ShouldRender(&pluginRenderContext{loggedIn: false, post: withSummary}))
+	assert.True(t, ui2Filter.ShouldRender(&pluginRenderContext{loggedIn: false, post: withSummary}))
+	assert.False(t, postFilter.ShouldRender(&pluginRenderContext{loggedIn: true}))
+	assert.False(t, ui2Filter.ShouldRender(&pluginRenderContext{loggedIn: true}))
 }
 
 func TestEmbeddedPluginSocialSpec(t *testing.T) {
@@ -449,6 +485,10 @@ func TestEmbeddedPluginWebringsFooter(t *testing.T) {
 	footerPlugins := app.getPlugins(pluginUIFooterType)
 	require.Len(t, footerPlugins, 1)
 	fp := footerPlugins[0].(plugintypes.UIFooter)
+	filter, ok := footerPlugins[0].(plugintypes.UIFilter)
+	require.True(t, ok)
+	assert.True(t, filter.ShouldRender(&pluginRenderContext{blog: app.cfg.DefaultBlog}))
+	assert.False(t, filter.ShouldRender(&pluginRenderContext{blog: "other"}))
 
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader("<footer></footer>"))
 	require.NoError(t, err)

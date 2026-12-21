@@ -75,6 +75,14 @@ type UIFooter interface {
 	RenderFooter(renderContext RenderContext, doc *goquery.Document)
 }
 
+// UIFilter lets UI plugins restrict which render contexts they run for.
+// It is optional and can be implemented in addition to UI, UI2, UISummary, UIPost or UIFooter.
+type UIFilter interface {
+	// ShouldRender is called with the current render context before the plugin's UI hooks run.
+	// Returning false skips the plugin for this render.
+	ShouldRender(renderContext RenderContext) bool
+}
+
 // PostCreatedHook plugins get called after a post is created.
 type PostCreatedHook interface {
 	// Handle the post.

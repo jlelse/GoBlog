@@ -26,10 +26,10 @@ type plugin struct {
 func GetPlugin() (
 	plugintypes.SetConfig, plugintypes.SetApp,
 	plugintypes.UIImgAttributes, plugintypes.UIPost,
-	plugintypes.Routes,
+	plugintypes.Routes, plugintypes.UIFilter,
 ) {
 	p := &plugin{}
-	return p, p, p, p, p
+	return p, p, p, p, p, p
 }
 
 func (p *plugin) SetApp(app plugintypes.App) {
@@ -92,6 +92,10 @@ func (p *plugin) handleDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 const postParam = "aiimage"
+
+func (p *plugin) ShouldRender(rc plugintypes.RenderContext) bool {
+	return rc.IsLoggedIn()
+}
 
 func (p *plugin) RenderPost(renderContext plugintypes.RenderContext, post plugintypes.Post, doc *goquery.Document) {
 	if renderContext.IsLoggedIn() {

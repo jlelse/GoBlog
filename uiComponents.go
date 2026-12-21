@@ -35,7 +35,7 @@ func (a *goBlog) renderSummary(origHb *htmlbuilder.HTMLBuilder, rd *renderData, 
 		typ = defaultSummary
 	}
 	// Plugin handling
-	hb, finish := a.wrapForPlugins(origHb, pluginUISummaryType, a.getPlugins(pluginUISummaryType), func(plugin any, doc *goquery.Document) {
+	hb, finish := a.wrapForPlugins(origHb, pluginUISummaryType, a.filterUIPlugins(pluginUISummaryType, a.getPlugins(pluginUISummaryType), rd.prc), func(plugin any, doc *goquery.Document) {
 		plugin.(plugintypes.UISummary).RenderSummaryForPost(rd.prc, p, doc)
 	}, selectorBodyInner)
 	defer finish()
@@ -1212,7 +1212,7 @@ func (a *goBlog) renderMenuLinks(hb *htmlbuilder.HTMLBuilder, menu *configMenu) 
 
 func (a *goBlog) renderFooter(origHb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	// Wrap plugins
-	hb, finish := a.wrapForPlugins(origHb, pluginUIFooterType, a.getPlugins(pluginUIFooterType), func(plugin any, doc *goquery.Document) {
+	hb, finish := a.wrapForPlugins(origHb, pluginUIFooterType, a.filterUIPlugins(pluginUIFooterType, a.getPlugins(pluginUIFooterType), rd.prc), func(plugin any, doc *goquery.Document) {
 		plugin.(plugintypes.UIFooter).RenderFooter(rd.prc, doc)
 	}, selectorBodyInner)
 	defer finish()

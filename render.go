@@ -67,7 +67,7 @@ func (a *goBlog) renderWithStatusCode(w http.ResponseWriter, r *http.Request, st
 		hb, finish := a.wrapForPlugins(
 			rendered,
 			pluginUI2Type,
-			a.getPlugins(pluginUI2Type),
+			a.filterUIPlugins(pluginUI2Type, a.getPlugins(pluginUI2Type), data.prc),
 			func(plugin any, doc *goquery.Document) {
 				plugin.(plugintypes.UI2).RenderWithDocument(data.prc, doc)
 			},
@@ -77,7 +77,7 @@ func (a *goBlog) renderWithStatusCode(w http.ResponseWriter, r *http.Request, st
 		f(hb, data)
 	}()
 	// Run io based UI plugins
-	if uiPlugins := a.getPlugins(pluginUIType); len(uiPlugins) > 0 {
+	if uiPlugins := a.filterUIPlugins(pluginUIType, a.getPlugins(pluginUIType), data.prc); len(uiPlugins) > 0 {
 		pluginRendered := bufferpool.Get()
 		a.chainUIPlugins(uiPlugins, data.prc, bytes.NewReader(rendered.Bytes()), pluginRendered)
 		bufferpool.Put(rendered)
@@ -175,6 +175,11 @@ func (a *goBlog) checkRenderData(r *http.Request, data *renderData) {
 			loggedIn: a.isLoggedIn(r),
 		}
 	}
+	if p, ok := data.Data.(*post); ok {
+		data.prc.post = p
+	} else {
+		data.prc.post = nil
+	}
 	// Data
 	if data.Data == nil {
 		data.Data = map[string]any{}
@@ -188,6 +193,7 @@ type pluginRenderContext struct {
 	path     string
 	url      string
 	loggedIn bool
+	post     *post
 }
 
 func (d *pluginRenderContext) GetBlog() string {
@@ -200,6 +206,13 @@ func (d *pluginRenderContext) GetPath() string {
 
 func (d *pluginRenderContext) GetURL() string {
 	return d.url
+}
+
+func (d *pluginRenderContext) GetPost() plugintypes.Post {
+	if d.post == nil {
+		return nil
+	}
+	return d.post
 }
 
 func (d *pluginRenderContext) IsLoggedIn() bool {

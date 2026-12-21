@@ -226,6 +226,8 @@ type RenderContext interface {
 	GetURL() string
 	// Get the blog name
 	GetBlog() string
+	// Get the post being rendered on single-post pages, or nil otherwise
+	GetPost() Post
 	// Check if user is logged in
 	IsLoggedIn() bool
 }

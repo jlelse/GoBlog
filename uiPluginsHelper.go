@@ -8,11 +8,60 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"go.goblog.app/app/pkgs/bufferpool"
 	"go.goblog.app/app/pkgs/htmlbuilder"
+	"go.goblog.app/app/pkgs/plugintypes"
 )
 
 const (
 	selectorBodyInner = "body"
 )
+
+func (a *goBlog) callUIFilter(pluginType string, index int, filter plugintypes.UIFilter, rc plugintypes.RenderContext) (should, ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			a.logPluginPanic(pluginType, index, r)
+			should, ok = false, false
+		}
+	}()
+	return filter.ShouldRender(rc), true
+}
+
+func (a *goBlog) filterUIPlugins(pluginType string, plugins []any, rc plugintypes.RenderContext) []any {
+	if len(plugins) == 0 {
+		return plugins
+	}
+	var filtered []any
+	firstFiltered := -1
+	for i, plugin := range plugins {
+		enabled := true
+		if filter, ok := plugin.(plugintypes.UIFilter); ok {
+			should, filterOK := a.callUIFilter(pluginType, i, filter, rc)
+			enabled = filterOK && should
+		}
+		if !enabled {
+			if firstFiltered < 0 {
+				firstFiltered = i
+			}
+			continue
+		}
+		if filtered != nil {
+			filtered = append(filtered, plugin)
+		} else if firstFiltered >= 0 {
+			filtered = make([]any, 0, len(plugins))
+			filtered = append(filtered, plugins[:firstFiltered]...)
+			filtered = append(filtered, plugin)
+		}
+	}
+	if firstFiltered < 0 {
+		return plugins
+	}
+	if filtered == nil {
+		if firstFiltered == 0 {
+			return nil
+		}
+		return plugins[:firstFiltered]
+	}
+	return filtered
+}
 
 func (a *goBlog) wrapForPlugins(
 	originalWriter io.Writer,

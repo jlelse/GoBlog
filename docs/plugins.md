@@ -308,10 +308,21 @@ Plugins can implement multiple interfaces:
 - **UIPost** - Modify post HTML on post pages
 - **UIPostContent** - Modify post content HTML (all outputs)
 - **UIFooter** - Modify footer HTML
+- **UIFilter** - Optional interface for UI plugins (`UI`, `UI2`, `UISummary`, `UIPost`, `UIFooter`) to skip rendering for specific paths or render contexts
 - **PostCreatedHook** - React to post creation
 - **PostUpdatedHook** - React to post updates
 - **PostDeletedHook** - React to post deletion
 - **BlockedBots** - Provide bot user-agent names to block in robots.txt
+
+UI plugins can implement `UIFilter` to decide whether they should run for a given render context. If `ShouldRender` returns false, the plugin is skipped before HTML is parsed or buffered for it:
+
+```go
+func (p *plugin) ShouldRender(rc plugintypes.RenderContext) bool {
+    return rc.IsLoggedIn() && rc.GetPath() == "/editor"
+}
+```
+
+The filter also has access to the blog name, full URL, request path, and current post on single-post pages through the `RenderContext`, so it can target specific blogs, pages, or posts without extra database lookups. This is especially useful for `UI2`/`UISummary`/`UIPost`/`UIFooter` plugins, which otherwise would cause GoBlog to parse every rendered HTML page with goquery.
 
 See [plugintypes documentation](https://pkg.go.dev/go.goblog.app/app/pkgs/plugintypes) for details.
 
