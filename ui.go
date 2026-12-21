@@ -1479,6 +1479,35 @@ type editorRenderData struct {
 	updatePostURL     string
 	updatePostContent string
 	presetParams      map[string][]string
+	drafts            *editorDrafts
+	currentDraftID    string
+	initialContent    string
+	draftGeneration   uint64
+}
+
+func (a *goBlog) renderEditorDrafts(hb *htmlbuilder.HTMLBuilder, rd *renderData, edrd *editorRenderData) {
+	if edrd.drafts == nil || len(edrd.drafts.Drafts) == 0 {
+		return
+	}
+	lang := rd.Blog.Lang
+	hb.WriteElementOpen("form", "method", "post", "class", "editor-drafts", "data-savefailed", a.ts.GetTemplateStringVariant(lang, "editordraftsavefailed"))
+	hb.WriteElementOpen("input", "id", "editor-drafts-current", "type", "hidden", "name", "draft", "value", edrd.currentDraftID)
+	hb.WriteElementOpen("select", "id", "editor-drafts-select")
+	for _, draft := range a.editorDraftListEntries(lang, edrd.drafts) {
+		if draft.ID == edrd.currentDraftID {
+			hb.WriteTextElement("option", draft.Label, "value", draft.ID, "selected", "selected")
+		} else {
+			hb.WriteTextElement("option", draft.Label, "value", draft.ID)
+		}
+	}
+	hb.WriteElementClose("select")
+	hb.WriteElementOpen("button", "type", "submit", "name", "editoraction", "value", "newdraft")
+	hb.WriteEscaped(a.ts.GetTemplateStringVariant(lang, "editornewdraft"))
+	hb.WriteElementClose("button")
+	hb.WriteElementOpen("button", "type", "submit", "name", "editoraction", "value", "deletedraft", "class", "confirm", "data-confirmmessage", a.ts.GetTemplateStringVariant(lang, "editordeletedraftconfirm"))
+	hb.WriteEscaped(a.ts.GetTemplateStringVariant(lang, "editordeletedraft"))
+	hb.WriteElementClose("button")
+	hb.WriteElementClose("form")
 }
 
 func (a *goBlog) renderEditorToolbar(hb *htmlbuilder.HTMLBuilder, lang string) {
@@ -1521,8 +1550,15 @@ func (a *goBlog) renderEditor(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 			// Create
 			hb.WriteTextElement("h2", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "create"))
 			_ = a.renderMarkdownToWriter(hb, a.editorPostDesc(rd.Blog))
+			syncEnabled := a.editorSyncEnabled(edrd.presetParams)
+			if syncEnabled {
+				a.renderEditorDrafts(hb, rd, edrd)
+			}
 			hb.WriteElementOpen("form", "method", "post", "enctype", "multipart/form-data", "class", "fw p")
 			hb.WriteElementOpen("input", "type", "hidden", "name", "editoraction", "value", "createpost")
+			if syncEnabled {
+				hb.WriteElementOpen("input", "id", "editor-drafts-publish", "type", "hidden", "name", "draft", "value", edrd.currentDraftID)
+			}
 			hb.WriteElementOpen(
 				"input", "id", "templatebtn", "type", "button",
 				"value", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "editorusetemplate"),
@@ -1530,9 +1566,11 @@ func (a *goBlog) renderEditor(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 			)
 			a.renderEditorToolbar(hb, rd.Blog.Lang)
 			template := a.editorPostTemplate(rd.BlogString, rd.Blog, edrd.presetParams)
-			content := ""
+			content := edrd.initialContent
 			wsPath := "/editor/ws?preview=1&sync=1"
-			if len(edrd.presetParams[a.cfg.Micropub.ReplyParam]) > 0 {
+			if syncEnabled {
+				wsPath += "&draft=" + url.QueryEscape(edrd.currentDraftID)
+			} else {
 				content = template
 				wsPath = "/editor/ws?preview=1"
 			}
@@ -1544,6 +1582,7 @@ func (a *goBlog) renderEditor(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 				"data-preview", "post-preview",
 				"data-ws", rd.Blog.getRelativePath(wsPath),
 				"data-template", template,
+				"data-draft-generation", strconv.FormatUint(edrd.draftGeneration, 10),
 			)
 			for i := 1; i <= 3; i++ {
 				hb.WriteElementOpen("input", "type", "file", "name", fmt.Sprintf("files%d", i), "multiple", "")

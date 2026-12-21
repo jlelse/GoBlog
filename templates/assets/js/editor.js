@@ -2,6 +2,68 @@
     const PREFIX_SYNC = "sync:";
     const PREFIX_PREVIEW = "preview:";
     const PREFIX_FORMATTED = "formatted:";
+    const PREFIX_DRAFT = "draft:";
+    const PREFIX_DRAFTS = "drafts:";
+    const PREFIX_SAVED = "saved:";
+    const PREFIX_SAVEFAILED = "savefailed:";
+    const PREFIX_CLEARED = "cleared:";
+    const PREFIX_DRAFTGEN = "draftgen:";
+
+    const editorStates = new WeakMap();
+
+    const updateDraftURL = (draftID) => {
+        const url = new URL(window.location.href);
+        if (url.searchParams.get('draft') !== draftID) {
+            url.searchParams.set('draft', draftID);
+            window.history.replaceState(null, '', url.toString());
+        }
+    };
+
+    const updateDraftSelection = (draftID) => {
+        const hiddenDraft = document.getElementById('editor-drafts-current');
+        const publishDraft = document.getElementById('editor-drafts-publish');
+        const select = document.getElementById('editor-drafts-select');
+        const previousDraft = hiddenDraft ? hiddenDraft.value : '';
+        if (hiddenDraft) hiddenDraft.value = draftID;
+        if (publishDraft) publishDraft.value = draftID;
+        if (select) {
+            if (previousDraft && previousDraft !== draftID) {
+                const previousOption = Array.from(select.options).find(option => option.value === previousDraft);
+                if (previousOption) previousOption.remove();
+            }
+            const hasOption = Array.from(select.options).some(option => option.value === draftID);
+            if (!hasOption) {
+                const url = new URL(window.location.href);
+                url.searchParams.set('draft', draftID);
+                window.location.href = url.toString();
+                return;
+            }
+            select.value = draftID;
+        }
+        updateDraftURL(draftID);
+    };
+
+    const updateDraftList = (drafts) => {
+        const select = document.getElementById('editor-drafts-select');
+        const hiddenDraft = document.getElementById('editor-drafts-current');
+        if (!select || !hiddenDraft || !Array.isArray(drafts)) return;
+        const currentDraft = hiddenDraft.value;
+        while (select.firstChild) select.removeChild(select.firstChild);
+        for (const draft of drafts) {
+            if (!draft || typeof draft.id !== 'string') continue;
+            const option = document.createElement('option');
+            option.value = draft.id;
+            option.textContent = draft.label || draft.id;
+            select.appendChild(option);
+        }
+        if (Array.from(select.options).some(option => option.value === currentDraft)) {
+            select.value = currentDraft;
+        } else if (drafts.length > 0 && drafts[0] && typeof drafts[0].id === 'string') {
+            updateDraftSelection(drafts[0].id);
+        } else {
+            window.location.reload();
+        }
+    };
 
     const execUndoableReplace = (element, newContent, cursorPos) => {
         element.focus();
@@ -12,18 +74,160 @@
 
     const setupWS = (element) => {
         if (!element.dataset.ws) return;
-        const wsParams = new URLSearchParams(element.dataset.ws.split('?')[1]);
+        let wsPath = element.dataset.ws;
+        const queryIndex = wsPath.indexOf('?');
+        const wsParams = new URLSearchParams(queryIndex >= 0 ? wsPath.slice(queryIndex + 1) : '');
         const preview = wsParams.get('preview') === '1';
         const sync = wsParams.get('sync') === '1';
+        let activeDraftID = wsParams.get('draft') || '';
+        let activeGeneration = element.dataset.draftGeneration || '0';
+        let handshakeComplete = false;
 
         const previewContainer = preview ? document.getElementById(element.dataset.preview) : null;
         if (preview && !previewContainer) return;
 
         let ws = null;
+        let debounceTimeout;
+        let retryTimeout = null;
+        let retryDelay = 1000;
+        let activeSave = null;
+        let queuedAutoSave = false;
+        let dirty = false;
+        let applyingRemote = false;
+        let fallbackDraftPending = false;
+        let saveCounter = 0;
+        const clearPendingSend = () => {
+            if (debounceTimeout) {
+                clearTimeout(debounceTimeout);
+                debounceTimeout = null;
+            }
+        };
+        const clearRetry = () => {
+            if (retryTimeout) {
+                clearTimeout(retryTimeout);
+                retryTimeout = null;
+            }
+        };
+        const updateActiveDraftID = (draftID) => {
+            activeDraftID = draftID;
+            const base = wsPath.split('?')[0];
+            const params = new URLSearchParams(wsPath.includes('?') ? wsPath.slice(wsPath.indexOf('?') + 1) : '');
+            if (draftID) params.set('draft', draftID);
+            else params.delete('draft');
+            wsPath = base + (params.toString() ? `?${params.toString()}` : '');
+        };
+        const scheduleRetry = () => {
+            if (!sync || !dirty || retryTimeout) return;
+            if (!ws || ws.readyState !== WebSocket.OPEN) return;
+            const delay = retryDelay;
+            retryDelay = Math.min(retryDelay * 2, 30000);
+            retryTimeout = setTimeout(() => {
+                retryTimeout = null;
+                runAutosave();
+            }, delay);
+        };
+        const finishActiveSave = (success, saveId) => {
+            if (!activeSave) return;
+            if (saveId !== undefined && activeSave.id !== saveId) return;
+            const save = activeSave;
+            activeSave = null;
+            clearTimeout(save.timeout);
+            if (success) {
+                clearRetry();
+                retryDelay = 1000;
+                if (element.value === save.content) dirty = false;
+            } else {
+                dirty = true;
+                scheduleRetry();
+            }
+            save.resolve(success);
+            const shouldRunAutosave = queuedAutoSave;
+            queuedAutoSave = false;
+            if (success && shouldRunAutosave) {
+                setTimeout(runAutosave, 0);
+            }
+        };
+        const startSave = (content) => {
+            let resolveSave;
+            const promise = new Promise((resolve) => {
+                resolveSave = resolve;
+            });
+            const id = String(++saveCounter);
+            const timeout = setTimeout(() => finishActiveSave(false, id), 10000);
+            activeSave = {id, content, timeout, resolve: resolveSave, promise};
+            try {
+                ws.send(new TextEncoder().encode(`${id}\n${activeDraftID}\n${activeGeneration}\n${content}`));
+            } catch (error) {
+                console.error('Failed to save draft:', error);
+                finishActiveSave(false, id);
+            }
+            return promise;
+        };
+        const runAutosave = () => {
+            if (!sync || !handshakeComplete || !dirty) return;
+            if (!ws || ws.readyState !== WebSocket.OPEN) return;
+            if (activeSave) {
+                queuedAutoSave = true;
+                return;
+            }
+            clearRetry();
+            startSave(element.value);
+        };
+        const waitForOpen = (timeoutMs) => new Promise((resolve) => {
+            const deadline = Date.now() + timeoutMs;
+            const check = () => {
+                if (ws && ws.readyState === WebSocket.OPEN && (!sync || handshakeComplete)) {
+                    resolve(true);
+                    return;
+                }
+                if (Date.now() >= deadline) {
+                    resolve(false);
+                    return;
+                }
+                setTimeout(check, 50);
+            };
+            check();
+        });
+        const saveDraft = async () => {
+            clearPendingSend();
+            clearRetry();
+            queuedAutoSave = false;
+            if (!sync) return false;
+            while (true) {
+                if (!ws || ws.readyState !== WebSocket.OPEN) {
+                    if (!(await waitForOpen(5000))) return false;
+                }
+                if (activeSave) {
+                    await activeSave.promise;
+                    continue;
+                }
+                if (!dirty) return true;
+                const content = element.value;
+                if (!(await startSave(content))) return false;
+                if (!dirty && element.value === content) return true;
+            }
+        };
+        const resetDraftState = () => {
+            clearPendingSend();
+            clearRetry();
+            retryDelay = 1000;
+            queuedAutoSave = false;
+            if (activeSave) {
+                const save = activeSave;
+                activeSave = null;
+                clearTimeout(save.timeout);
+                save.resolve(false);
+            }
+            dirty = false;
+            applyingRemote = false;
+            fallbackDraftPending = true;
+        };
+        editorStates.set(element, {clearPendingSend, saveDraft, isDirty: () => dirty});
 
         const openWS = () => {
             try {
-                ws = new WebSocket(`${window.location.protocol === "https:" ? "wss://" : "ws://"}${window.location.host}${element.dataset.ws}`);
+                handshakeComplete = false;
+                ws = new WebSocket(`${window.location.protocol === "https:" ? "wss://" : "ws://"}${window.location.host}${wsPath}`);
 
                 ws.onopen = () => {
                     console.log("Editor WebSocket opened");
@@ -31,6 +235,9 @@
 
                 ws.onclose = () => {
                     console.log("Editor WebSocket closed, reopening in 1 second");
+                    handshakeComplete = false;
+                    finishActiveSave(false);
+                    clearRetry();
                     if (preview) {
                         previewContainer.classList.add('hide');
                         previewContainer.classList.remove('preview');
@@ -42,11 +249,66 @@
 
                 ws.onmessage = (evt) => {
                     const msg = evt.data;
-                    if (sync && msg.startsWith(PREFIX_SYNC)) {
-                        const newContent = msg.slice(PREFIX_SYNC.length);
-                        if (element.value !== newContent) {
-                            execUndoableReplace(element, newContent, element.selectionStart);
+                    if (sync && msg.startsWith(PREFIX_SAVED)) {
+                        const saveId = msg.slice(PREFIX_SAVED.length);
+                        if (saveId) finishActiveSave(true, saveId);
+                    } else if (sync && msg.startsWith(PREFIX_SAVEFAILED)) {
+                        const saveId = msg.slice(PREFIX_SAVEFAILED.length);
+                        dirty = true;
+                        if (saveId) finishActiveSave(false, saveId);
+                    } else if (sync && msg.startsWith(PREFIX_CLEARED)) {
+                        resetDraftState();
+                        if (preview) {
+                            previewContainer.classList.add('hide');
+                            previewContainer.classList.remove('preview');
+                            previewContainer.innerHTML = '';
                         }
+                    } else if (sync && msg.startsWith(PREFIX_DRAFTGEN)) {
+                        const newGeneration = msg.slice(PREFIX_DRAFTGEN.length);
+                        if (newGeneration) {
+                            if (newGeneration !== activeGeneration) resetDraftState();
+                            activeGeneration = newGeneration;
+                        }
+                    } else if (sync && msg.startsWith(PREFIX_DRAFTS)) {
+                        try {
+                            updateDraftList(JSON.parse(msg.slice(PREFIX_DRAFTS.length)));
+                        } catch (error) {
+                            console.error('Failed to parse draft list:', error);
+                        }
+                    } else if (sync && msg.startsWith(PREFIX_DRAFT)) {
+                        const newDraftID = msg.slice(PREFIX_DRAFT.length);
+                        if (activeDraftID && newDraftID && activeDraftID !== newDraftID) {
+                            resetDraftState();
+                        }
+                        updateActiveDraftID(newDraftID);
+                        updateDraftSelection(newDraftID);
+                    } else if (sync && msg.startsWith(PREFIX_SYNC)) {
+                        handshakeComplete = true;
+                        const newContent = msg.slice(PREFIX_SYNC.length);
+                        if (fallbackDraftPending) {
+                            fallbackDraftPending = false;
+                            clearPendingSend();
+                            clearRetry();
+                            retryDelay = 1000;
+                            queuedAutoSave = false;
+                            dirty = false;
+                            if (element.value !== newContent) {
+                                applyingRemote = true;
+                                execUndoableReplace(element, newContent, element.selectionStart);
+                                applyingRemote = false;
+                            }
+                            return;
+                        }
+                        if (element.value !== newContent) {
+                            if (dirty) {
+                                runAutosave();
+                                return;
+                            }
+                            applyingRemote = true;
+                            execUndoableReplace(element, newContent, element.selectionStart);
+                            applyingRemote = false;
+                        }
+                        dirty = false;
                     } else if (preview && msg.startsWith(PREFIX_PREVIEW)) {
                         previewContainer.classList.add('preview');
                         previewContainer.classList.remove('hide');
@@ -74,20 +336,17 @@
 
         openWS();
 
-        let debounceTimeout;
         element.addEventListener('input', () => {
-            clearTimeout(debounceTimeout);
+            if (!applyingRemote) dirty = true;
+            clearPendingSend();
             debounceTimeout = setTimeout(() => {
-                if (ws && ws.readyState === WebSocket.OPEN) {
+                debounceTimeout = null;
+                if (sync) {
+                    runAutosave();
+                } else if (preview && ws && ws.readyState === WebSocket.OPEN) {
                     ws.send(element.value);
                 }
             }, 500);
-        });
-
-        element.form.addEventListener('submit', () => {
-            if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send('');
-            }
         });
 
         const toolbar = element.previousElementSibling;
@@ -106,6 +365,89 @@
                 }
             });
         }
+    };
+
+    const setupDraftSelector = () => {
+        const select = document.getElementById('editor-drafts-select');
+        if (!select) return;
+        const form = select.closest('form');
+        const hiddenDraft = document.getElementById('editor-drafts-current');
+        const textarea = document.getElementById('editor-create');
+        const editorState = textarea ? editorStates.get(textarea) : null;
+        let navigating = false;
+
+        if (hiddenDraft && hiddenDraft.value) {
+            if (select.value !== hiddenDraft.value) select.value = hiddenDraft.value;
+            const url = new URL(window.location.href);
+            if (url.searchParams.has('draft') && url.searchParams.get('draft') !== hiddenDraft.value) {
+                url.searchParams.set('draft', hiddenDraft.value);
+                window.history.replaceState(null, '', url.toString());
+            }
+        }
+
+        const clearPendingSend = () => {
+            if (editorState) editorState.clearPendingSend();
+        };
+
+        const saveCurrentDraft = async () => {
+            if (!form || !hiddenDraft || !textarea || !hiddenDraft.value) return true;
+            if (!editorState) return false;
+            if (!editorState.isDirty()) return true;
+            if (!(await editorState.saveDraft())) {
+                console.error('Failed to save draft');
+                alert(form.dataset.savefailed || 'Failed to save draft');
+                return false;
+            }
+            return true;
+        };
+
+        select.addEventListener('change', async () => {
+            if (navigating) return;
+            const previousDraft = hiddenDraft ? hiddenDraft.value : '';
+            const selectedDraft = select.value;
+            navigating = true;
+            select.disabled = true;
+            if (!(await saveCurrentDraft())) {
+                if (previousDraft) select.value = previousDraft;
+                navigating = false;
+                select.disabled = false;
+                return;
+            }
+            const url = new URL(window.location.href);
+            url.searchParams.set('draft', selectedDraft);
+            window.location.href = url.toString();
+        });
+
+        if (!form) return;
+        form.addEventListener('submit', async (e) => {
+            if (e.defaultPrevented) return;
+            const submitter = e.submitter;
+            if (!submitter) return;
+            if (submitter.value === 'deletedraft') {
+                if (navigating) {
+                    e.preventDefault();
+                    return;
+                }
+                clearPendingSend();
+                return;
+            }
+            if (submitter.value !== 'newdraft') return;
+            e.preventDefault();
+            if (navigating) return;
+            navigating = true;
+            select.disabled = true;
+            if (!(await saveCurrentDraft())) {
+                navigating = false;
+                select.disabled = false;
+                return;
+            }
+            const action = document.createElement('input');
+            action.type = 'hidden';
+            action.name = 'editoraction';
+            action.value = 'newdraft';
+            form.appendChild(action);
+            form.submit();
+        });
     };
 
     const setupGeoButton = () => {
@@ -138,10 +480,12 @@
         document.querySelector('#templatebtn').addEventListener('confirmed', () => {
             const area = document.querySelector('#editor-create');
             area.value = area.dataset.template;
+            area.dispatchEvent(new Event('input', {bubbles: true}));
         });
     };
 
     document.querySelectorAll('#editor-create, #editor-update').forEach(setupWS);
+    setupDraftSelector();
     setupGeoButton();
     setupTemplateButton();
 })();

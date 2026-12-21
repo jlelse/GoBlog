@@ -132,8 +132,9 @@ type configBlog struct {
 	// Original config values (for deprecation detection)
 	configMenus bool
 	// Editor state WebSockets
-	esws sync.Map
-	esm  sync.Mutex
+	esws   sync.Map
+	esm    sync.Mutex
+	esrevs map[string]uint64
 }
 
 type configSection struct {

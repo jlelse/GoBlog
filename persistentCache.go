@@ -43,11 +43,14 @@ func (db *database) retrievePersistentCacheContext(c context.Context, key string
 	return d, nil
 }
 
-func (db *database) clearPersistentCache(pattern string) error {
-	return db.clearPersistentCacheContext(context.Background(), pattern)
+func (db *database) deletePersistentCache(key string) error {
+	return db.deletePersistentCacheContext(context.Background(), key)
 }
 
-func (db *database) clearPersistentCacheContext(c context.Context, pattern string) error {
-	_, err := db.ExecContext(c, "delete from persistent_cache where key like @pattern", sql.Named("pattern", pattern))
+func (db *database) deletePersistentCacheContext(ctx context.Context, key string) error {
+	if db == nil {
+		return errors.New("database is nil")
+	}
+	_, err := db.ExecContext(ctx, "delete from persistent_cache where key = @key", sql.Named("key", key))
 	return err
 }

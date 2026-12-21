@@ -79,6 +79,14 @@ func Test_markdown(t *testing.T) {
 		assert.Equal(t, "This is text", renderedText)
 		assert.NoError(t, err)
 
+		renderedText, err = app.renderText("First paragraph.\n\n```go\nfunc main() {}\n```")
+		assert.Equal(t, "First paragraph.", renderedText)
+		assert.NoError(t, err)
+
+		renderedText, err = app.renderText("```go\nfunc main() {}\n```")
+		assert.Equal(t, "func main() {}", renderedText)
+		assert.NoError(t, err)
+
 		// Mark
 
 		rendered, err = app.renderMarkdown("This is ==marked== text.")

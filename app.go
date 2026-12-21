@@ -91,6 +91,7 @@ type goBlog struct {
 	// Markdown
 	mdParser, titleMdParser     parser.Parser
 	mdRenderer, titleMdRenderer html.Renderer
+	textRenderer                html.Renderer
 	announcementRenderer        html.Renderer
 	// Media
 	mediaStorageInit          sync.Once

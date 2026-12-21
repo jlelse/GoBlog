@@ -23,11 +23,42 @@ import (
 const editorPath = "/editor"
 
 func (a *goBlog) serveEditor(w http.ResponseWriter, r *http.Request) {
+	edrd, err := a.newEditorRenderData(r)
+	if err != nil {
+		a.serveError(w, r, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	a.render(w, r, a.renderEditor, &renderData{
-		Data: &editorRenderData{
-			presetParams: parsePresetPostParamsFromQuery(r),
-		},
+		Data: edrd,
 	})
+}
+
+func (a *goBlog) editorSyncEnabled(presetParams map[string][]string) bool {
+	return len(presetParams[a.cfg.Micropub.ReplyParam]) == 0
+}
+
+func (a *goBlog) newEditorRenderData(r *http.Request) (*editorRenderData, error) {
+	presetParams := parsePresetPostParamsFromQuery(r)
+	edrd := &editorRenderData{presetParams: presetParams}
+	if !a.editorSyncEnabled(presetParams) {
+		return edrd, nil
+	}
+	blog, bc := a.getBlog(r)
+	bc.esm.Lock()
+	defer bc.esm.Unlock()
+	drafts, err := a.ensureEditorDraftLocked(r.Context(), blog)
+	if err != nil {
+		return nil, err
+	}
+	edrd.drafts = drafts
+	edrd.currentDraftID = drafts.resolveID(normalizeEditorDraftID(r.URL.Query().Get("draft")))
+	content, generation, err := a.loadEditorDraftContentAndGeneration(r.Context(), blog, edrd.currentDraftID)
+	if err != nil {
+		return nil, err
+	}
+	edrd.initialContent = string(content)
+	edrd.draftGeneration = generation
+	return edrd, nil
 }
 
 func (a *goBlog) serveEditorPost(w http.ResponseWriter, r *http.Request) {
@@ -38,15 +69,39 @@ func (a *goBlog) serveEditorPost(w http.ResponseWriter, r *http.Request) {
 			a.serveError(w, r, err.Error(), http.StatusBadRequest)
 			return
 		}
+		edrd, err := a.newEditorRenderData(r)
+		if err != nil {
+			a.serveError(w, r, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		edrd.updatePostURL = a.fullPostURL(post)
+		edrd.updatePostContent = post.contentWithParams()
 		a.render(w, r, a.renderEditor, &renderData{
-			Data: &editorRenderData{
-				presetParams:      parsePresetPostParamsFromQuery(r),
-				updatePostURL:     a.fullPostURL(post),
-				updatePostContent: post.contentWithParams(),
-			},
+			Data: edrd,
 		})
+	case "newdraft":
+		blog, bc := a.getBlog(r)
+		draftID, err := a.createEditorDraft(r.Context(), blog, bc, func(drafts *editorDrafts) {
+			a.broadcastEditorDraftList(bc, drafts)
+		})
+		if err != nil {
+			a.serveError(w, r, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		a.redirectToEditorDraft(w, r, bc, draftID)
+	case "deletedraft":
+		blog, bc := a.getBlog(r)
+		draftID, err := a.deleteEditorDraft(r.Context(), blog, bc, r.FormValue("draft"), func(drafts *editorDrafts) { //nolint:gosec
+			a.broadcastEditorDraftList(bc, drafts)
+		})
+		if err != nil {
+			a.serveError(w, r, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		a.redirectToEditorDraft(w, r, bc, draftID)
 	case "createpost", "updatepost":
 		reqBody := map[string]any{}
+		var onSuccess func()
 		if action == "updatepost" {
 			reqBody["action"] = micropub.ActionUpdate
 			reqBody["url"] = r.FormValue("url") //nolint:gosec
@@ -62,7 +117,7 @@ func (a *goBlog) serveEditorPost(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			// Then handle the rest of the request
-			blog, _ := a.getBlog(r)
+			blog, bc := a.getBlog(r)
 			reqBody["type"] = []string{"h-entry"}
 			reqBody["properties"] = map[string][]string{
 				"content":                 {r.FormValue("content")}, //nolint:gosec
@@ -70,24 +125,29 @@ func (a *goBlog) serveEditorPost(w http.ResponseWriter, r *http.Request) {
 				a.cfg.Micropub.PhotoParam: images,
 				gpxParameter:              {gpxString},
 			}
+			if draftID := normalizeEditorDraftID(r.FormValue("draft")); draftID != "" { //nolint:gosec
+				onSuccess = func() {
+					a.clearEditorDraftAfterPublish(blog, bc, draftID)
+				}
+			}
 		}
 		req, _ := requests.URL("").BodyJSON(reqBody).Request(r.Context())
-		a.editorMicropubPost(w, req, false, "")
+		a.editorMicropubPost(w, req, false, "", onSuccess)
 	case "upload":
-		a.editorMicropubPost(w, r, true, "")
+		a.editorMicropubPost(w, r, true, "", nil)
 	case "delete", "undelete":
 		req, _ := requests.URL("").
 			Method(http.MethodPost).
 			BodyForm(url.Values{"action": {action}, "url": {r.FormValue("url")}}). //nolint:gosec
 			Request(r.Context())
-		a.editorMicropubPost(w, req, false, r.FormValue("url")) //nolint:gosec
+		a.editorMicropubPost(w, req, false, r.FormValue("url"), nil) //nolint:gosec
 	case "visibility":
 		reqBody := map[string]any{}
 		reqBody["action"] = micropub.ActionUpdate
 		reqBody["url"] = r.FormValue("url")                                                 //nolint:gosec
 		reqBody["replace"] = map[string][]string{"visibility": {r.FormValue("visibility")}} //nolint:gosec
 		req, _ := requests.URL("").BodyJSON(reqBody).Request(r.Context())
-		a.editorMicropubPost(w, req, false, r.FormValue("url")) //nolint:gosec
+		a.editorMicropubPost(w, req, false, r.FormValue("url"), nil) //nolint:gosec
 	case "tts":
 		parsedURL, err := url.Parse(r.FormValue("url")) //nolint:gosec
 		if err != nil {
@@ -147,6 +207,16 @@ func (a *goBlog) serveEditorPost(w http.ResponseWriter, r *http.Request) {
 	default:
 		a.serveError(w, r, "Unknown or missing editoraction", http.StatusBadRequest)
 	}
+}
+
+func (a *goBlog) redirectToEditorDraft(w http.ResponseWriter, r *http.Request, bc *configBlog, draftID string) {
+	target := bc.getRelativePath(editorPath)
+	query := r.URL.Query()
+	query.Set("draft", draftID)
+	if encoded := query.Encode(); encoded != "" {
+		target += "?" + encoded
+	}
+	http.Redirect(w, r, target, http.StatusFound)
 }
 
 func (a *goBlog) editorHandleFileAttachments(r *http.Request) (images []string, gpxString string, statusCode int, rerr error) {
@@ -232,7 +302,7 @@ func (a *goBlog) editorHandleFileAttachments(r *http.Request) (images []string, 
 	return images, gpxString, 0, nil
 }
 
-func (a *goBlog) editorMicropubPost(w http.ResponseWriter, r *http.Request, media bool, redirectSuccess string) {
+func (a *goBlog) editorMicropubPost(w http.ResponseWriter, r *http.Request, media bool, redirectSuccess string, onSuccess func()) {
 	recorder := httptest.NewRecorder()
 	if media {
 		addAllOAuthScopes(a.getMicropubImplementation().getMediaHandler()).ServeHTTP(recorder, r)
@@ -241,10 +311,16 @@ func (a *goBlog) editorMicropubPost(w http.ResponseWriter, r *http.Request, medi
 	}
 	result := recorder.Result()
 	if location := result.Header.Get("Location"); location != "" {
+		if result.StatusCode >= 200 && result.StatusCode < 400 && onSuccess != nil {
+			onSuccess()
+		}
 		http.Redirect(w, r, location, http.StatusFound)
 		return
 	}
 	if result.StatusCode >= 200 && result.StatusCode < 400 {
+		if onSuccess != nil {
+			onSuccess()
+		}
 		redirectPath := cmp.Or(redirectSuccess, editorPath)
 		http.Redirect(w, r, redirectPath, http.StatusFound)
 		return

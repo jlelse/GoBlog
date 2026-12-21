@@ -6,6 +6,18 @@
   margin-bottom: 5px;
 }
 
+.editor-drafts {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 5px;
+
+  select {
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 0;
+  }
+}
+
 .editor-toolbar {
   display: flex;
   gap: 5px;

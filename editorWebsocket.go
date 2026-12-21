@@ -22,6 +22,52 @@ import (
 	"go.goblog.app/app/pkgs/minify"
 )
 
+type editorWSMessage struct {
+	prefix string
+	data   []byte
+}
+
+type editorWSConnection struct {
+	conn    *ws.Conn
+	draftID string
+	preview bool
+	sendCh  chan editorWSMessage
+}
+
+func newEditorWSConnection(ctx context.Context, conn *ws.Conn, preview bool) *editorWSConnection {
+	ec := &editorWSConnection{
+		conn:    conn,
+		preview: preview,
+		sendCh:  make(chan editorWSMessage, 16),
+	}
+	go ec.writeLoop(ctx)
+	return ec
+}
+
+func (ec *editorWSConnection) writeLoop(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case msg := <-ec.sendCh:
+			if err := sendEditorMessage(ctx, ec.conn, msg.prefix, msg.data); err != nil {
+				_ = ec.conn.CloseNow()
+				return
+			}
+		}
+	}
+}
+
+func (ec *editorWSConnection) sendText(prefix string, data []byte) bool {
+	select {
+	case ec.sendCh <- editorWSMessage{prefix: prefix, data: data}:
+		return true
+	default:
+		_ = ec.conn.CloseNow()
+		return false
+	}
+}
+
 func (a *goBlog) serveEditorWebsocket(w http.ResponseWriter, r *http.Request) {
 	enablePreview := r.URL.Query().Get("preview") == "1"
 	enableSync := r.URL.Query().Get("sync") == "1"
@@ -38,47 +84,76 @@ func (a *goBlog) serveEditorWebsocket(w http.ResponseWriter, r *http.Request) {
 	}
 	c.SetReadLimit(10 * bodylimit.MB)
 	defer c.Close(ws.StatusNormalClosure, "")
-	// Store connection to be able to send updates
-	var connectionID string
-	if enableSync {
-		connectionID = uuid.New().String()
-		bc.esws.Store(connectionID, c)
-		defer bc.esws.Delete(connectionID)
-	}
 	// Set cancel context
 	ctx, cancel := context.WithTimeout(r.Context(), time.Hour*6)
 	defer cancel()
-	// Send initial content
+	ec := newEditorWSConnection(ctx, c, enablePreview)
+	// Store connection to be able to send updates
+	var connectionID string
+	var draftID string
+	requestedDraft := normalizeEditorDraftID(r.URL.Query().Get("draft"))
 	if enableSync {
-		initialState, err := a.getEditorStateFromDatabase(ctx, blog)
+		bc.esm.Lock()
+		drafts, err := a.ensureEditorDraftLocked(ctx, blog)
 		if err != nil {
+			bc.esm.Unlock()
+			a.error("Failed to ensure editor draft", "err", err)
 			return
 		}
-		if initialState != nil {
-			// Send initial state
-			if err := a.sendEditorState(ctx, c, initialState); err != nil {
-				return
-			}
-			// Send preview
-			if enablePreview {
-				if err := a.sendEditorPreview(ctx, c, blog, initialState); err != nil {
+		draftID = drafts.resolveID(requestedDraft)
+		initialState, initialGeneration, err := a.loadEditorDraftContentAndGeneration(ctx, blog, draftID)
+		if err != nil {
+			bc.esm.Unlock()
+			a.error("Failed to load editor draft", "err", err)
+			return
+		}
+		draftList, err := a.editorDraftListMessage(bc.Lang, drafts)
+		if err != nil {
+			bc.esm.Unlock()
+			a.error("Failed to encode editor draft list", "err", err)
+			return
+		}
+		initialRevision := bc.editorDraftRevision(draftID)
+		ec.draftID = draftID
+		connectionID = uuid.New().String()
+		fallbackDraft := requestedDraft != "" && requestedDraft != draftID
+		if fallbackDraft && !ec.sendText("draft:", []byte(draftID)) {
+			bc.esm.Unlock()
+			return
+		}
+		if !ec.sendText("draftgen:", []byte(strconv.FormatUint(initialGeneration, 10))) ||
+			!ec.sendText("drafts:", draftList) ||
+			!ec.sendText("sync:", initialState) {
+			bc.esm.Unlock()
+			return
+		}
+		bc.esws.Store(connectionID, ec)
+		bc.esm.Unlock()
+		defer bc.esws.Delete(connectionID)
+		if enablePreview && len(initialState) > 0 {
+			previewMessage := a.editorPreviewMessage(blog, initialState)
+			bc.esm.Lock()
+			if bc.editorDraftRevision(draftID) == initialRevision {
+				if _, ok := bc.esws.Load(connectionID); !ok {
+					bc.esm.Unlock()
+					return
+				}
+				if !ec.sendText("", previewMessage) {
+					bc.esws.Delete(connectionID)
+					bc.esm.Unlock()
 					return
 				}
 			}
+			bc.esm.Unlock()
 		}
-	} else if !enableSync && enablePreview {
+	} else if enablePreview {
 		// Trigger editor to send content to generate the preview
-		w, err := c.Writer(ctx, ws.MessageText)
-		if err != nil {
+		if !ec.sendText("", []byte("triggerpreview")) {
 			return
 		}
-		if _, err := io.WriteString(w, "triggerpreview"); err != nil {
-			_ = w.Close()
-			return
-		}
-		if err := w.Close(); err != nil {
-			return
-		}
+	}
+	broadcastState := func(content []byte) {
+		a.sendNewEditorStateToAllConnections(bc, connectionID, draftID, content)
 	}
 	// Listen for new messages
 	for {
@@ -87,32 +162,70 @@ func (a *goBlog) serveEditorWebsocket(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			break
 		}
-		if mt != ws.MessageText {
+		if mt != ws.MessageText && mt != ws.MessageBinary {
 			continue
 		}
 		messageBytes, err := io.ReadAll(message)
 		if err != nil {
 			break
 		}
-		// Handle format messages
-		if strings.HasPrefix(string(messageBytes), "format:") {
-			a.handleEditorFormat(ctx, c, messageBytes)
+		if mt == ws.MessageBinary {
+			if !enableSync {
+				continue
+			}
+			saveID, frameDraftID, generation, content, ok := parseEditorSaveMessage(messageBytes)
+			if !ok {
+				ec.sendText("savefailed:", nil)
+				continue
+			}
+			if string(frameDraftID) != draftID {
+				a.sendEditorStaleRecovery(ctx, blog, bc, ec, saveID)
+				continue
+			}
+			ackSent := false
+			var savedRevision uint64
+			err := a.setEditorDraftContent(ctx, blog, bc, draftID, content, &generation, func(changed bool, revision uint64) {
+				savedRevision = revision
+				if changed {
+					broadcastState(content)
+				}
+				ackSent = ec.sendText("saved:", saveID)
+			})
+			if err != nil {
+				if errors.Is(err, errEditorDraftStale) {
+					a.sendEditorStaleRecovery(ctx, blog, bc, ec, saveID)
+					continue
+				}
+				a.error("Failed to save editor draft", "err", err)
+				ec.sendText("savefailed:", saveID)
+				if errors.Is(err, errEditorDraftNotFound) {
+					break
+				}
+				if enablePreview && !ec.sendText("", a.editorPreviewMessage(blog, content)) {
+					break
+				}
+				continue
+			}
+			if !ackSent {
+				break
+			}
+			if enablePreview {
+				a.broadcastEditorPreview(blog, bc, draftID, content, savedRevision)
+			}
 			continue
 		}
-		// Save editor state
-		// and send editor state to other connections
+		// Handle format messages
+		if strings.HasPrefix(string(messageBytes), "format:") {
+			a.handleEditorFormat(ec, messageBytes)
+			continue
+		}
 		if enableSync {
-			lastState, _ := a.getEditorStateFromDatabase(ctx, blog)
-			if !bytes.Equal(lastState, messageBytes) {
-				bc.esm.Lock()
-				a.updateEditorStateInDatabase(ctx, blog, messageBytes)
-				bc.esm.Unlock()
-				a.sendNewEditorStateToAllConnections(ctx, bc, connectionID, messageBytes)
-			}
+			// Synced editor saves only use the binary save protocol.
+			continue
 		}
 		// Create preview
 		if enablePreview {
-			if err := a.sendEditorPreview(ctx, c, blog, messageBytes); err != nil {
+			if !ec.sendText("", a.editorPreviewMessage(blog, messageBytes)) {
 				break
 			}
 		}
@@ -121,45 +234,131 @@ func (a *goBlog) serveEditorWebsocket(w http.ResponseWriter, r *http.Request) {
 
 // SYNC
 
-func (a *goBlog) sendNewEditorStateToAllConnections(ctx context.Context, bc *configBlog, origin string, state []byte) {
+func (a *goBlog) sendNewEditorStateToAllConnections(bc *configBlog, origin, draftID string, state []byte) {
 	bc.esws.Range(func(key, value any) bool {
 		if key == origin {
 			return true
 		}
-		c, ok := value.(*ws.Conn)
-		if !ok {
+		ec, ok := value.(*editorWSConnection)
+		if !ok || ec.draftID != draftID {
 			return true
 		}
-		if err := a.sendEditorState(ctx, c, state); err != nil {
+		if !ec.sendText("sync:", state) {
 			bc.esws.Delete(key)
-			return true
 		}
 		return true
 	})
 }
 
-func (*goBlog) sendEditorState(ctx context.Context, c *ws.Conn, state []byte) error {
+func (a *goBlog) sendNewEditorPreviewToAllConnections(bc *configBlog, draftID string, preview []byte) {
+	bc.esws.Range(func(key, value any) bool {
+		ec, ok := value.(*editorWSConnection)
+		if !ok || ec.draftID != draftID || !ec.preview {
+			return true
+		}
+		if !ec.sendText("", preview) {
+			bc.esws.Delete(key)
+		}
+		return true
+	})
+}
+
+func (a *goBlog) broadcastEditorPreview(blog string, bc *configBlog, draftID string, content []byte, revision uint64) {
+	preview := a.editorPreviewMessage(blog, content)
+	bc.esm.Lock()
+	defer bc.esm.Unlock()
+	if bc.editorDraftRevision(draftID) != revision {
+		return
+	}
+	a.sendNewEditorPreviewToAllConnections(bc, draftID, preview)
+}
+
+func (a *goBlog) sendEditorStaleRecovery(ctx context.Context, blog string, bc *configBlog, ec *editorWSConnection, saveID []byte) {
+	bc.esm.Lock()
+	id, err := strconv.ParseInt(ec.draftID, 10, 64)
+	if err != nil {
+		bc.esm.Unlock()
+		_ = ec.conn.CloseNow()
+		return
+	}
+	exists, err := a.editorDraftExists(ctx, blog, id)
+	if err != nil {
+		bc.esm.Unlock()
+		a.error("Failed to check editor draft", "err", err)
+		return
+	}
+	if !exists {
+		ec.sendText("savefailed:", saveID)
+		bc.esm.Unlock()
+		_ = ec.conn.CloseNow()
+		return
+	}
+	content, generation, err := a.loadEditorDraftContentAndGeneration(ctx, blog, ec.draftID)
+	if err != nil {
+		bc.esm.Unlock()
+		a.error("Failed to load editor draft", "err", err)
+		return
+	}
+	revision := bc.editorDraftRevision(ec.draftID)
+	ec.sendText("savefailed:", saveID)
+	ec.sendText("cleared:", nil)
+	ec.sendText("draftgen:", []byte(strconv.FormatUint(generation, 10)))
+	ec.sendText("sync:", content)
+	bc.esm.Unlock()
+	if ec.preview {
+		preview := a.editorPreviewMessage(blog, content)
+		bc.esm.Lock()
+		if bc.editorDraftRevision(ec.draftID) == revision {
+			ec.sendText("", preview)
+		}
+		bc.esm.Unlock()
+	}
+}
+
+func parseEditorSaveMessage(message []byte) (saveID, draftID []byte, generation uint64, content []byte, ok bool) {
+	saveID, rest, found := bytes.Cut(message, []byte{'\n'})
+	if !found || !isEditorSaveNumber(saveID) {
+		return nil, nil, 0, nil, false
+	}
+	draftID, rest, found = bytes.Cut(rest, []byte{'\n'})
+	if !found || !isEditorSaveNumber(draftID) {
+		return nil, nil, 0, nil, false
+	}
+	generationBytes, content, found := bytes.Cut(rest, []byte{'\n'})
+	if !found || !isEditorSaveNumber(generationBytes) {
+		return nil, nil, 0, nil, false
+	}
+	generation, err := strconv.ParseUint(string(generationBytes), 10, 64)
+	if err != nil {
+		return nil, nil, 0, nil, false
+	}
+	return saveID, draftID, generation, content, true
+}
+
+func isEditorSaveNumber(value []byte) bool {
+	if len(value) == 0 || len(value) > 32 {
+		return false
+	}
+	for _, b := range value {
+		if b < '0' || b > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func sendEditorMessage(ctx context.Context, c *ws.Conn, prefix string, data []byte) error {
 	w, err := c.Writer(ctx, ws.MessageText)
 	if err != nil {
 		return err
 	}
-	if _, err := io.WriteString(w, "sync:"); err != nil {
+	if _, err := io.WriteString(w, prefix); err != nil {
 		return errors.Join(err, w.Close())
 	}
-	if _, err := w.Write(state); err != nil {
+	if _, err := w.Write(data); err != nil {
 		return errors.Join(err, w.Close())
 	}
 	return w.Close()
-}
-
-const editorStateCacheKey = "editorstate_"
-
-func (a *goBlog) updateEditorStateInDatabase(ctx context.Context, blog string, state []byte) {
-	_ = a.db.cachePersistentlyContext(ctx, editorStateCacheKey+blog, state)
-}
-
-func (a *goBlog) getEditorStateFromDatabase(ctx context.Context, blog string) ([]byte, error) {
-	return a.db.retrievePersistentCacheContext(ctx, editorStateCacheKey+blog)
 }
 
 // FORMAT
@@ -222,7 +421,7 @@ func jsLen(s string) int {
 	return length
 }
 
-func (a *goBlog) handleEditorFormat(ctx context.Context, c *ws.Conn, msg []byte) {
+func (a *goBlog) handleEditorFormat(ec *editorWSConnection, msg []byte) {
 	// Parse: format:<action>:<start>:<end>:<content>
 	parts := strings.SplitN(string(msg), ":", 5)
 	if len(parts) < 5 {
@@ -276,44 +475,35 @@ func (a *goBlog) handleEditorFormat(ctx context.Context, c *ws.Conn, msg []byte)
 	byteCursor := start + lo.If(start == end, cursorOffset).Else(cursorOffsetSelected)
 
 	// Send formatted content back with JS cursor position
-	err = c.Write(ctx, ws.MessageText,
-		fmt.Appendf(nil, "formatted:%s:%d", newContent, byteOffsetToJsPos(newContent, byteCursor)))
-	if err != nil {
-		return
-	}
+	ec.sendText("formatted:", fmt.Appendf(nil, "%s:%d", newContent, byteOffsetToJsPos(newContent, byteCursor)))
 }
 
 // PREVIEW
 
-func (a *goBlog) sendEditorPreview(ctx context.Context, c *ws.Conn, blog string, md []byte) error {
-	// Get writer
-	w, err := c.Writer(ctx, ws.MessageText)
-	if err != nil {
-		return err
-	}
-	if _, err := io.WriteString(w, "preview:"); err != nil {
-		return errors.Join(err, w.Close())
-	}
+func (a *goBlog) editorPreviewMessage(blog string, md []byte) []byte {
+	out := bufferpool.Get()
+	defer bufferpool.Put(out)
+	out.WriteString("preview:")
 	// Create preview post
 	p := &post{
 		Blog:    blog,
 		Content: string(md),
 	}
 	if err := a.processContentAndParameters(p); err != nil {
-		_, werr := io.WriteString(w, err.Error())
-		return errors.Join(werr, w.Close())
+		out.WriteString(err.Error())
+		return bytes.Clone(out.Bytes())
 	}
 	if err := a.checkPost(p, true, true); err != nil {
-		_, werr := io.WriteString(w, err.Error())
-		return errors.Join(werr, w.Close())
+		out.WriteString(err.Error())
+		return bytes.Clone(out.Bytes())
 	}
 	if t := p.Title(); t != "" {
 		p.RenderedTitle = a.renderMdTitle(t)
 	}
 	// Render post (using post's blog config)
-	buf := bufferpool.Get()
-	defer bufferpool.Put(buf)
-	a.renderEditorPreview(htmlbuilder.NewHTMLBuilder(buf), a.getBlogFromPost(p), p)
-	_ = minify.Get().Minify(contenttype.HTMLUTF8, w, buf)
-	return w.Close()
+	htmlBuf := bufferpool.Get()
+	defer bufferpool.Put(htmlBuf)
+	a.renderEditorPreview(htmlbuilder.NewHTMLBuilder(htmlBuf), a.getBlogFromPost(p), p)
+	_ = minify.Get().Minify(contenttype.HTMLUTF8, out, htmlBuf)
+	return bytes.Clone(out.Bytes())
 }

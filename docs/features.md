@@ -132,6 +132,7 @@ Access at `/editor` (requires login).
 - **Undo/Redo** buttons
 - **Live preview** via WebSocket: auto-updates as you type, renders HTML in real time
 - **Auto-save and multi-tab sync** via WebSocket: editor state is synchronized across all open browser tabs and persists across server restarts
+- **Multiple parallel drafts**: switch between independent unsaved editor drafts with a dropdown; drafts are stored per blog and sync independently across tabs
 - **Markdown syntax highlighting**
 - **Media upload** via file picker
 - **Template button** to pre-fill a configured template

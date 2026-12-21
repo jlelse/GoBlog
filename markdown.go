@@ -63,6 +63,10 @@ func (a *goBlog) initMarkdown() {
 			html.WithUnsafe(),
 			html.WithExtensions(customRenderer{}),
 		)...)
+		a.textRenderer = html.New(a.defaultTextMarkdownRendererOptions(
+			html.WithUnsafe(),
+			html.WithExtensions(customRenderer{}),
+		)...)
 		a.announcementRenderer = html.New(a.defaultMarkdownRendererOptions(
 			html.WithNodeRenderer(ast.KindImage, html.NodeRendererFunc(skipImage)),
 		)...)
@@ -103,22 +107,33 @@ func (a *goBlog) defaultMarkdownParserOptions() []parser.Option {
 const chromaStyleName = "monokai"
 
 func (a *goBlog) defaultMarkdownRendererOptions(additional ...html.Option) []html.Option {
-	return append([]html.Option{
-		html.WithExtensions(
-			extension.NewTableHTMLRenderer(),
-			extension.NewStrikethroughHTMLRenderer(),
-			extension.NewFootnoteHTMLRenderer(),
-			mark.NewHTMLRenderer(),
-			emoji.NewHTMLRenderer(),
-			highlighting.NewHTMLRenderer(
-				highlighting.WithStyle(chromaStyleName),
-				highlighting.WithFormatterOptions(
-					chromahtml.WithClasses(true),
-					chromahtml.ClassPrefix("c-"),
-				),
+	return a.markdownRendererOptions(true, additional...)
+}
+
+func (a *goBlog) defaultTextMarkdownRendererOptions(additional ...html.Option) []html.Option {
+	return a.markdownRendererOptions(false, additional...)
+}
+
+func (a *goBlog) markdownRendererOptions(withHighlighting bool, additional ...html.Option) []html.Option {
+	exts := []html.Extension{
+		extension.NewTableHTMLRenderer(),
+		extension.NewStrikethroughHTMLRenderer(),
+		extension.NewFootnoteHTMLRenderer(),
+		mark.NewHTMLRenderer(),
+		emoji.NewHTMLRenderer(),
+	}
+	if withHighlighting {
+		exts = append(exts, highlighting.NewHTMLRenderer(
+			highlighting.WithStyle(chromaStyleName),
+			highlighting.WithFormatterOptions(
+				chromahtml.WithClasses(true),
+				chromahtml.ClassPrefix("c-"),
 			),
-		),
-	}, additional...)
+		))
+	}
+	opts := make([]html.Option, 0, 1+len(additional))
+	opts = append(opts, html.WithExtensions(exts...))
+	return append(opts, additional...)
 }
 
 func (a *goBlog) safeMarkdownRender(fn func() error) (err error) {
@@ -131,10 +146,14 @@ func (a *goBlog) safeMarkdownRender(fn func() error) (err error) {
 	return fn()
 }
 
+func (a *goBlog) renderMarkdownToWriterWithRenderer(w io.Writer, source string, r html.Renderer) error {
+	return r.RenderStringSource(w, source, a.mdParser.ParseStringSource(source), renderer.WithContext(a.renderContext(renderOptions{})))
+}
+
 func (a *goBlog) renderMarkdownToWriter(w io.Writer, source string) (err error) {
 	err = a.safeMarkdownRender(func() error {
 		a.initMarkdown()
-		return a.mdRenderer.RenderStringSource(w, source, a.mdParser.ParseStringSource(source), renderer.WithContext(a.renderContext(renderOptions{})))
+		return a.renderMarkdownToWriterWithRenderer(w, source, a.mdRenderer)
 	})
 	if err != nil {
 		a.error("Error while rendering markdown", "err", err)
@@ -147,9 +166,10 @@ func (a *goBlog) renderText(s string) (text string, err error) {
 		return "", nil
 	}
 	err = a.safeMarkdownRender(func() error {
+		a.initMarkdown()
 		buf := bufferpool.Get()
 		defer bufferpool.Put(buf)
-		if err := a.renderMarkdownToWriter(buf, s); err != nil {
+		if err := a.renderMarkdownToWriterWithRenderer(buf, s, a.textRenderer); err != nil {
 			return err
 		}
 		text, err = htmlText(buf)
