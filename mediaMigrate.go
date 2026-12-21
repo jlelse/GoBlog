@@ -510,14 +510,6 @@ func (a *goBlog) migrationPreviewFile(fileURL string) {
 	}
 }
 
-func writeTerminalImagePreview(w io.Writer, img image.Image, maxCols, maxRows int) error {
-	out := bufferpool.Get()
-	defer bufferpool.Put(out)
-	renderTerminalImagePreview(out, img, maxCols, maxRows)
-	_, err := w.Write(out.Bytes())
-	return err
-}
-
 func renderTerminalImagePreview(out *bytes.Buffer, img image.Image, maxCols, maxRows int) {
 	if maxCols <= 0 || maxRows <= 0 {
 		return
@@ -573,7 +565,7 @@ func previewPixel(img image.Image, x, y int) (uint8, uint8, uint8) {
 		return p[0], p[1], p[2]
 	default:
 		r, g, b, _ := img.At(x, y).RGBA()
-		return uint8(r >> 8), uint8(g >> 8), uint8(b >> 8)
+		return uint8((r >> 8) & 0xff), uint8((g >> 8) & 0xff), uint8((b >> 8) & 0xff)
 	}
 }
 
@@ -585,7 +577,7 @@ func premultiply8(c, a uint8) uint8 {
 	v |= v << 8
 	v *= uint32(a)
 	v /= 0xff
-	return uint8(v >> 8)
+	return uint8((v >> 8) & 0xff)
 }
 
 func migrationMinDistance(a, b *migrationFile) int {

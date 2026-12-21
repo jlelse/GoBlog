@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"image"
 	"image/color"
-	"io"
 	"strings"
 	"testing"
 
@@ -12,47 +11,48 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestWriteTerminalImagePreview(t *testing.T) {
+func renderPreview(t *testing.T, img image.Image, maxCols, maxRows int) string {
+	t.Helper()
+	var out bytes.Buffer
+	renderTerminalImagePreview(&out, img, maxCols, maxRows)
+	return out.String()
+}
+
+func TestRenderTerminalImagePreview(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
 	img.SetNRGBA(0, 0, color.NRGBA{R: 255, A: 255})
 	img.SetNRGBA(1, 0, color.NRGBA{R: 255, A: 255})
 	img.SetNRGBA(0, 1, color.NRGBA{B: 255, A: 255})
 	img.SetNRGBA(1, 1, color.NRGBA{B: 255, A: 255})
 
-	var out bytes.Buffer
-	require.NoError(t, writeTerminalImagePreview(&out, img, 40, 20))
-
 	cell := "\x1b[38;2;255;0;0m\x1b[48;2;0;0;255m▀"
-	assert.Equal(t, strings.Repeat(cell, 2)+"\x1b[0m\n", out.String())
+	require.Equal(t, strings.Repeat(cell, 2)+"\x1b[0m\n", renderPreview(t, img, 40, 20))
 }
 
-func TestWriteTerminalImagePreviewFitsGeometry(t *testing.T) {
+func TestRenderTerminalImagePreviewFitsGeometry(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 80, 40))
 
-	var out bytes.Buffer
-	require.NoError(t, writeTerminalImagePreview(&out, img, 40, 20))
+	out := renderPreview(t, img, 40, 20)
 
-	assert.Equal(t, 10, strings.Count(out.String(), "\n"))
-	assert.Equal(t, 40*10, strings.Count(out.String(), "▀"))
+	assert.Equal(t, 10, strings.Count(out, "\n"))
+	assert.Equal(t, 40*10, strings.Count(out, "▀"))
 }
 
-func TestWriteTerminalImagePreviewInvalidGeometry(t *testing.T) {
+func TestRenderTerminalImagePreviewInvalidGeometry(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
 
-	var out bytes.Buffer
-	require.NoError(t, writeTerminalImagePreview(&out, img, 0, 20))
-	assert.Empty(t, out.String())
+	assert.Empty(t, renderPreview(t, img, 0, 20))
 }
 
-func BenchmarkWriteTerminalImagePreview(b *testing.B) {
+func BenchmarkRenderTerminalImagePreview(b *testing.B) {
 	img := image.NewNRGBA(image.Rect(0, 0, 80, 40))
 	for i := range img.Pix {
 		img.Pix[i] = uint8(i)
 	}
+	var out bytes.Buffer
 	b.ReportAllocs()
 	for b.Loop() {
-		if err := writeTerminalImagePreview(io.Discard, img, 40, 20); err != nil {
-			b.Fatal(err)
-		}
+		out.Reset()
+		renderTerminalImagePreview(&out, img, 40, 20)
 	}
 }
