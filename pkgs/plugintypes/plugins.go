@@ -17,6 +17,12 @@ type SetConfig interface {
 	SetConfig(config map[string]any)
 }
 
+// AssetInitializer plugins compile assets after GoBlog's template assets are
+// initialized, so their hashes are available for the initial CSP.
+type AssetInitializer interface {
+	InitAssets()
+}
+
 // Exec plugins are executed after all plugins where initialized.
 type Exec interface {
 	// Exec gets called from a Goroutine, so it runs asynchronously.

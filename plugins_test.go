@@ -182,10 +182,11 @@ func TestEmbeddedPluginImageTooltipsAndCustomCSS(t *testing.T) {
 	}
 
 	require.NoError(t, app.initConfig(false))
-	require.NoError(t, app.initTemplateAssets())
 	require.NoError(t, app.initPlugins())
-	app.assetFileNames = map[string]string{}
-	app.assetFiles = map[string]*assetFile{}
+	require.NoError(t, app.initTemplateAssets())
+	require.NotEmpty(t, app.AssetHash("imagetooltips.js"))
+	require.NotEmpty(t, app.AssetHash("plugincustomcss.css"))
+	assetVersion := app.assetVersion.Load()
 
 	req := httptest.NewRequest(http.MethodGet, "/p/img", nil)
 	rr := httptest.NewRecorder()
@@ -209,6 +210,58 @@ func TestEmbeddedPluginImageTooltipsAndCustomCSS(t *testing.T) {
 	assert.NotContains(t, body, "<a href=\"#\"><img") // anchor removed
 	assert.Contains(t, app.assetFileNames, "imagetooltips.js")
 	assert.Contains(t, app.assetFileNames, "plugincustomcss.css")
+	assert.Equal(t, assetVersion, app.assetVersion.Load())
+}
+
+func TestEmbeddedPluginAssetInitializers(t *testing.T) {
+	cssFile := filepath.Join(t.TempDir(), "custom.css")
+	require.NoError(t, os.WriteFile(cssFile, []byte(".x{color:red;}"), 0o644))
+	app := &goBlog{cfg: createDefaultTestConfig(t)}
+	app.cfg.Plugins = []*configPlugin{
+		{Path: "embedded:aitldr", Import: "aitldr"},
+		{Path: "embedded:customcss", Import: "customcss", Config: map[string]any{"file": cssFile}},
+		{Path: "embedded:imagetooltips", Import: "imagetooltips"},
+		{Path: "embedded:snow", Import: "snow"},
+	}
+	require.NoError(t, app.initConfig(false))
+	require.NoError(t, app.initPlugins())
+
+	assert.Len(t, app.getPlugins(pluginAssetInitializerType), 4)
+	for range 2 {
+		require.NoError(t, app.initTemplateAssets())
+		for _, name := range []string{
+			"aitldr.css",
+			"plugincustomcss.css",
+			"imagetooltips.js",
+			"snow.css",
+			"snow.js",
+		} {
+			assert.NotEmpty(t, app.AssetHash(name), name)
+		}
+	}
+}
+
+func TestEmbeddedPluginSnow(t *testing.T) {
+	app := &goBlog{cfg: createDefaultTestConfig(t)}
+	app.cfg.Plugins = []*configPlugin{{Path: "embedded:snow", Import: "snow"}}
+	require.NoError(t, app.initConfig(false))
+	require.NoError(t, app.initPlugins())
+	require.NoError(t, app.initTemplateAssets())
+	assetVersion := app.assetVersion.Load()
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rr := httptest.NewRecorder()
+	app.render(rr, req, func(hb *htmlbuilder.HTMLBuilder, _ *renderData) {
+		hb.WriteElementOpen("head")
+		hb.WriteElementClose("head")
+		hb.WriteElementOpen("main")
+		hb.WriteElementClose("main")
+	}, &renderData{BlogString: app.cfg.DefaultBlog})
+
+	assert.Equal(t, assetVersion, app.assetVersion.Load())
+	assert.Contains(t, rr.Body.String(), app.AssetPath("snow.css"))
+	assert.Contains(t, rr.Body.String(), app.AssetPath("snow.js"))
+	assert.Contains(t, rr.Body.String(), app.AssetHash("snow.js"))
 }
 
 func TestEmbeddedPluginSyndication(t *testing.T) {
@@ -265,6 +318,8 @@ func TestEmbeddedPluginAitldrFilter(t *testing.T) {
 	}
 	require.NoError(t, app.initConfig(false))
 	require.NoError(t, app.initPlugins())
+	require.NoError(t, app.initTemplateAssets())
+	require.NotEmpty(t, app.AssetHash("aitldr.css"))
 
 	postPlugins := app.getPlugins(pluginUIPostType)
 	require.Len(t, postPlugins, 1)
@@ -289,6 +344,20 @@ func TestEmbeddedPluginAitldrFilter(t *testing.T) {
 	assert.True(t, ui2Filter.ShouldRender(&pluginRenderContext{loggedIn: false, post: withSummary}))
 	assert.False(t, postFilter.ShouldRender(&pluginRenderContext{loggedIn: true}))
 	assert.False(t, ui2Filter.ShouldRender(&pluginRenderContext{loggedIn: true}))
+
+	assetVersion := app.assetVersion.Load()
+	req := httptest.NewRequest(http.MethodGet, "/post", nil)
+	rr := httptest.NewRecorder()
+	app.render(rr, req, func(hb *htmlbuilder.HTMLBuilder, _ *renderData) {
+		hb.WriteElementOpen("head")
+		hb.WriteElementClose("head")
+		hb.WriteElementOpen("main")
+		hb.WriteElementOpen("div", "class", "aitldr")
+		hb.WriteElementClose("div")
+		hb.WriteElementClose("main")
+	}, &renderData{BlogString: app.cfg.DefaultBlog, Data: withSummary})
+	assert.Equal(t, assetVersion, app.assetVersion.Load())
+	assert.Contains(t, rr.Body.String(), app.AssetPath("aitldr.css"))
 }
 
 func TestEmbeddedPluginSocialSpec(t *testing.T) {

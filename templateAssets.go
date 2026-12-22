@@ -65,7 +65,11 @@ func (a *goBlog) initTemplateAssets() error {
 		return err
 	}
 	// Add syntax highlighting CSS
-	return a.initChromaCSS()
+	if err := a.initChromaCSS(); err != nil {
+		return err
+	}
+	a.initPluginAssets()
+	return nil
 }
 
 func (a *goBlog) compileAsset(name string, read io.Reader) error {

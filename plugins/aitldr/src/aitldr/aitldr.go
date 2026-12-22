@@ -6,7 +6,6 @@ import (
 	"log"
 	"net/http"
 	"strings"
-	"sync"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/gophertools/requests/v2"
@@ -18,22 +17,21 @@ import (
 type plugin struct {
 	app plugintypes.App
 
-	config  map[string]any
-	initCSS sync.Once
+	config map[string]any
 
 	apikey, model, endpoint string
 }
 
 // GetPlugin returns the aitldr plugin instance.
 func GetPlugin() (
-	plugintypes.SetConfig, plugintypes.SetApp,
+	plugintypes.SetConfig, plugintypes.SetApp, plugintypes.AssetInitializer,
 	plugintypes.PostCreatedHook,
 	plugintypes.UIPost, plugintypes.UI2,
 	plugintypes.Routes, plugintypes.UIFilter,
 ) {
 	p := &plugin{}
 	postHandler := postPlugin{p: p}
-	return p, p, p, postHandler, documentPlugin{p: p}, p, postHandler
+	return p, p, p, p, postHandler, documentPlugin{p: p}, p, postHandler
 }
 
 func (p *plugin) SetApp(app plugintypes.App) {
@@ -182,15 +180,17 @@ func (p *plugin) RenderPost(renderContext plugintypes.RenderContext, post plugin
 
 const customCSS = ".aitldr { border: 1px dashed; padding: 1em; }"
 
+// InitAssets compiles the plugin assets after the template assets are initialized.
+func (p *plugin) InitAssets() {
+	if p.app != nil {
+		_ = p.app.CompileAsset("aitldr.css", strings.NewReader(customCSS))
+	}
+}
+
 func (p *plugin) RenderWithDocument(_ plugintypes.RenderContext, doc *goquery.Document) {
-	if p.app == nil {
+	if p.app == nil || p.app.AssetHash("aitldr.css") == "" {
 		return
 	}
-
-	// Init custom CSS for plugin
-	p.initCSS.Do(func() {
-		_ = p.app.CompileAsset("aitldr.css", strings.NewReader(customCSS))
-	})
 
 	// Check if page has AI TLDR, then add the custom CSS
 	doc.Find(".aitldr").First().Each(func(_ int, _ *goquery.Selection) {

@@ -24,22 +24,23 @@ import (
 var pluginsFS embed.FS
 
 const (
-	pluginSetAppType          = "setapp"
-	pluginSetConfigType       = "setconfig"
-	pluginRoutesType          = "routes"
-	pluginUIType              = "ui"
-	pluginUI2Type             = "ui2"
-	pluginExecType            = "exec"
-	pluginMiddlewareType      = "middleware"
-	pluginUISummaryType       = "uisummary"
-	pluginUIPostType          = "uiPost"
-	pluginUIPostContentType   = "uiPostContent"
-	pluginUIFooterType        = "uifooter"
-	pluginPostCreatedHookType = "postcreatedhook"
-	pluginPostUpdatedHookType = "postupdatedhook"
-	pluginPostDeletedHookType = "postdeletedhook"
-	pluginBlockedBotsType     = "blockedbots"
-	pluginUIImgAttributesType = "uiimgattributes"
+	pluginSetAppType           = "setapp"
+	pluginSetConfigType        = "setconfig"
+	pluginAssetInitializerType = "assetinitializer"
+	pluginRoutesType           = "routes"
+	pluginUIType               = "ui"
+	pluginUI2Type              = "ui2"
+	pluginExecType             = "exec"
+	pluginMiddlewareType       = "middleware"
+	pluginUISummaryType        = "uisummary"
+	pluginUIPostType           = "uiPost"
+	pluginUIPostContentType    = "uiPostContent"
+	pluginUIFooterType         = "uifooter"
+	pluginPostCreatedHookType  = "postcreatedhook"
+	pluginPostUpdatedHookType  = "postupdatedhook"
+	pluginPostDeletedHookType  = "postdeletedhook"
+	pluginBlockedBotsType      = "blockedbots"
+	pluginUIImgAttributesType  = "uiimgattributes"
 )
 
 func (a *goBlog) initPlugins() error {
@@ -50,22 +51,23 @@ func (a *goBlog) initPlugins() error {
 	a.pluginRoutes = nil
 	a.pluginHost = plugins.NewPluginHost(
 		map[string]reflect.Type{
-			pluginSetAppType:          reflect.TypeFor[plugintypes.SetApp](),
-			pluginSetConfigType:       reflect.TypeFor[plugintypes.SetConfig](),
-			pluginRoutesType:          reflect.TypeFor[plugintypes.Routes](),
-			pluginUIType:              reflect.TypeFor[plugintypes.UI](),
-			pluginUI2Type:             reflect.TypeFor[plugintypes.UI2](),
-			pluginExecType:            reflect.TypeFor[plugintypes.Exec](),
-			pluginMiddlewareType:      reflect.TypeFor[plugintypes.Middleware](),
-			pluginUISummaryType:       reflect.TypeFor[plugintypes.UISummary](),
-			pluginUIPostType:          reflect.TypeFor[plugintypes.UIPost](),
-			pluginUIPostContentType:   reflect.TypeFor[plugintypes.UIPostContent](),
-			pluginUIFooterType:        reflect.TypeFor[plugintypes.UIFooter](),
-			pluginPostCreatedHookType: reflect.TypeFor[plugintypes.PostCreatedHook](),
-			pluginPostUpdatedHookType: reflect.TypeFor[plugintypes.PostUpdatedHook](),
-			pluginPostDeletedHookType: reflect.TypeFor[plugintypes.PostDeletedHook](),
-			pluginBlockedBotsType:     reflect.TypeFor[plugintypes.BlockedBots](),
-			pluginUIImgAttributesType: reflect.TypeFor[plugintypes.UIImgAttributes](),
+			pluginSetAppType:           reflect.TypeFor[plugintypes.SetApp](),
+			pluginSetConfigType:        reflect.TypeFor[plugintypes.SetConfig](),
+			pluginAssetInitializerType: reflect.TypeFor[plugintypes.AssetInitializer](),
+			pluginRoutesType:           reflect.TypeFor[plugintypes.Routes](),
+			pluginUIType:               reflect.TypeFor[plugintypes.UI](),
+			pluginUI2Type:              reflect.TypeFor[plugintypes.UI2](),
+			pluginExecType:             reflect.TypeFor[plugintypes.Exec](),
+			pluginMiddlewareType:       reflect.TypeFor[plugintypes.Middleware](),
+			pluginUISummaryType:        reflect.TypeFor[plugintypes.UISummary](),
+			pluginUIPostType:           reflect.TypeFor[plugintypes.UIPost](),
+			pluginUIPostContentType:    reflect.TypeFor[plugintypes.UIPostContent](),
+			pluginUIFooterType:         reflect.TypeFor[plugintypes.UIFooter](),
+			pluginPostCreatedHookType:  reflect.TypeFor[plugintypes.PostCreatedHook](),
+			pluginPostUpdatedHookType:  reflect.TypeFor[plugintypes.PostUpdatedHook](),
+			pluginPostDeletedHookType:  reflect.TypeFor[plugintypes.PostDeletedHook](),
+			pluginBlockedBotsType:      reflect.TypeFor[plugintypes.BlockedBots](),
+			pluginUIImgAttributesType:  reflect.TypeFor[plugintypes.UIImgAttributes](),
 		},
 		subFS,
 	)
@@ -101,6 +103,14 @@ func (a *goBlog) initPlugins() error {
 	})
 
 	return nil
+}
+
+func (a *goBlog) initPluginAssets() {
+	for i, p := range a.getPlugins(pluginAssetInitializerType) {
+		a.callPlugin(pluginAssetInitializerType, i, func() {
+			p.(plugintypes.AssetInitializer).InitAssets()
+		})
+	}
 }
 
 func callPluginAsync[T any](a *goBlog, pluginType string, plugins []any, f func(T)) {

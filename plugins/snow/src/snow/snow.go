@@ -4,7 +4,6 @@ package snow
 import (
 	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/PuerkitoBio/goquery"
 	"go.goblog.app/app/pkgs/bufferpool"
@@ -13,37 +12,37 @@ import (
 )
 
 type plugin struct {
-	app  plugintypes.App
-	init sync.Once
+	app plugintypes.App
 }
 
 // GetPlugin returns the snow plugin instance.
-func GetPlugin() (plugintypes.SetApp, plugintypes.UI2) {
+func GetPlugin() (plugintypes.SetApp, plugintypes.AssetInitializer, plugintypes.UI2) {
 	p := &plugin{}
-	return p, p
+	return p, p, p
 }
 
 func (p *plugin) SetApp(app plugintypes.App) {
 	p.app = app
 }
 
-func (p *plugin) RenderWithDocument(_ plugintypes.RenderContext, doc *goquery.Document) {
+// InitAssets compiles the plugin assets after the template assets are initialized.
+func (p *plugin) InitAssets() {
 	if p.app == nil {
 		return
 	}
+	if err := p.app.CompileAsset("snow.css", strings.NewReader(snowCSS)); err != nil {
+		fmt.Println("Failed compile snow css: ", err.Error())
+		return
+	}
+	if err := p.app.CompileAsset("snow.js", strings.NewReader(snowJs)); err != nil {
+		fmt.Println("Failed compile snow js: ", err.Error())
+	}
+}
 
-	p.init.Do(func() {
-		err := p.app.CompileAsset("snow.css", strings.NewReader(snowCSS))
-		if err != nil {
-			fmt.Println("Failed compile snow css: ", err.Error())
-			return
-		}
-		err = p.app.CompileAsset("snow.js", strings.NewReader(snowJs))
-		if err != nil {
-			fmt.Println("Failed compile snow js: ", err.Error())
-			return
-		}
-	})
+func (p *plugin) RenderWithDocument(_ plugintypes.RenderContext, doc *goquery.Document) {
+	if p.app == nil || p.app.AssetHash("snow.css") == "" || p.app.AssetHash("snow.js") == "" {
+		return
+	}
 
 	bufCSS, bufJs := bufferpool.Get(), bufferpool.Get()
 	defer bufferpool.Put(bufCSS, bufJs)

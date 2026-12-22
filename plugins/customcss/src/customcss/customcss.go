@@ -4,7 +4,6 @@ package customcss
 import (
 	"fmt"
 	"os"
-	"sync"
 
 	"github.com/PuerkitoBio/goquery"
 	"go.goblog.app/app/pkgs/bufferpool"
@@ -16,13 +15,12 @@ type plugin struct {
 	app plugintypes.App
 
 	customCSS string
-	init      sync.Once
 }
 
 // GetPlugin returns the customcss plugin instance.
-func GetPlugin() (plugintypes.SetConfig, plugintypes.SetApp, plugintypes.UI2) {
+func GetPlugin() (plugintypes.SetConfig, plugintypes.SetApp, plugintypes.AssetInitializer, plugintypes.UI2) {
 	p := &plugin{}
-	return p, p, p
+	return p, p, p, p
 }
 
 func (p *plugin) SetConfig(config map[string]any) {
@@ -37,27 +35,29 @@ func (p *plugin) SetApp(app plugintypes.App) {
 	p.app = app
 }
 
-func (p *plugin) RenderWithDocument(_ plugintypes.RenderContext, doc *goquery.Document) {
+// InitAssets compiles the configured CSS after the template assets are initialized.
+func (p *plugin) InitAssets() {
 	if p.app == nil || p.customCSS == "" {
 		return
 	}
+	f, err := os.Open(p.customCSS)
+	if err != nil {
+		fmt.Println("Failed to open custom css file: ", err.Error())
+		return
+	}
+	defer f.Close()
 
-	p.init.Do(func() {
-		f, err := os.Open(p.customCSS)
-		if err != nil {
-			fmt.Println("Failed to open custom css file: ", err.Error())
-			return
-		}
+	if err = p.app.CompileAsset("plugincustomcss.css", f); err != nil {
+		fmt.Println("Failed compile custom css: ", err.Error())
+		return
+	}
+	fmt.Println("Custom CSS compiled")
+}
 
-		err = p.app.CompileAsset("plugincustomcss.css", f)
-		_ = f.Close()
-		if err != nil {
-			fmt.Println("Failed compile custom css: ", err.Error())
-			return
-		}
-
-		fmt.Println("Custom CSS compiled")
-	})
+func (p *plugin) RenderWithDocument(_ plugintypes.RenderContext, doc *goquery.Document) {
+	if p.app == nil || p.customCSS == "" || p.app.AssetHash("plugincustomcss.css") == "" {
+		return
+	}
 
 	buf := bufferpool.Get()
 	defer bufferpool.Put(buf)
