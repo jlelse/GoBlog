@@ -8,8 +8,23 @@
     const PREFIX_SAVEFAILED = "savefailed:";
     const PREFIX_CLEARED = "cleared:";
     const PREFIX_DRAFTGEN = "draftgen:";
+    const PREFIX_PLUGIN = "plugin:";
+    const PREFIX_PLUGIN_RESULT = "pluginresult:";
 
     const editorStates = new WeakMap();
+
+    const hashContent = (content) => {
+        const bytes = new TextEncoder().encode(content);
+        let hi = 0xcbf29ce4, lo = 0x84222325;
+        for (const byte of bytes) {
+            lo = (lo ^ byte) >>> 0;
+            const loPart = lo * 0x1b3;
+            const hiPart = hi * 0x1b3 + Math.floor(loPart / 0x100000000) + (lo & 0xffffff) * 256;
+            lo = loPart >>> 0;
+            hi = hiPart >>> 0;
+        }
+        return hi.toString(16).padStart(8, '0') + lo.toString(16).padStart(8, '0');
+    };
 
     const updateDraftURL = (draftID) => {
         const url = new URL(window.location.href);
@@ -96,6 +111,17 @@
         let applyingRemote = false;
         let fallbackDraftPending = false;
         let saveCounter = 0;
+        let actionCounter = 0;
+        let cachedHashContent = null;
+        let cachedHash = '';
+        const pendingActions = new Map();
+        const actionContentHash = (content) => {
+            if (content !== cachedHashContent) {
+                cachedHashContent = content;
+                cachedHash = hashContent(content);
+            }
+            return cachedHash;
+        };
         const clearPendingSend = () => {
             if (debounceTimeout) {
                 clearTimeout(debounceTimeout);
@@ -207,9 +233,65 @@
                 if (!dirty && element.value === content) return true;
             }
         };
+        const rejectPendingActions = (error) => {
+            for (const pending of pendingActions.values()) {
+                clearTimeout(pending.timeout);
+                pending.reject(error);
+            }
+            pendingActions.clear();
+        };
+        const runAction = async (request) => {
+            const content = element.value;
+            const contentHash = actionContentHash(content);
+            const draftID = activeDraftID;
+            const generation = activeGeneration;
+            if (!request || typeof request.action !== 'string' || !request.action ||
+                !Number.isInteger(request.start) || !Number.isInteger(request.end) ||
+                request.start < 0 || request.end < request.start || request.end > content.length ||
+                (request.data !== undefined && typeof request.data !== 'string')) {
+                throw new Error('Invalid editor action');
+            }
+            if (!(await waitForOpen(5000)) || element.value !== content ||
+                activeDraftID !== draftID || activeGeneration !== generation) {
+                throw new Error('Editor content changed or WebSocket is unavailable');
+            }
+            if (sync) {
+                if (!(await saveDraft())) throw new Error('Failed to sync editor content');
+            } else if (preview && ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(content);
+            } else {
+                throw new Error('Editor WebSocket is unavailable');
+            }
+            if (element.value !== content || activeDraftID !== draftID || activeGeneration !== generation) {
+                throw new Error('Editor content changed');
+            }
+            const id = String(++actionCounter);
+            return await new Promise((resolve, reject) => {
+                const timeout = setTimeout(() => {
+                    pendingActions.delete(id);
+                    reject(new Error('Editor action timed out'));
+                }, 30000);
+                pendingActions.set(id, {content, resolve, reject, timeout});
+                try {
+                    ws.send(new TextEncoder().encode(PREFIX_PLUGIN + JSON.stringify({
+                        id,
+                        action: request.action,
+                        start: request.start,
+                        end: request.end,
+                        data: request.data || '',
+                        contentHash
+                    })));
+                } catch (error) {
+                    clearTimeout(timeout);
+                    pendingActions.delete(id);
+                    reject(error);
+                }
+            });
+        };
         const resetDraftState = () => {
             clearPendingSend();
             clearRetry();
+            rejectPendingActions(new Error('Editor draft changed'));
             retryDelay = 1000;
             queuedAutoSave = false;
             if (activeSave) {
@@ -222,7 +304,7 @@
             applyingRemote = false;
             fallbackDraftPending = true;
         };
-        editorStates.set(element, {clearPendingSend, saveDraft, isDirty: () => dirty});
+        editorStates.set(element, {clearPendingSend, saveDraft, runAction, isDirty: () => dirty});
 
         const openWS = () => {
             try {
@@ -237,6 +319,7 @@
                     console.log("Editor WebSocket closed, reopening in 1 second");
                     handshakeComplete = false;
                     finishActiveSave(false);
+                    rejectPendingActions(new Error('Editor WebSocket closed'));
                     clearRetry();
                     if (preview) {
                         previewContainer.classList.add('hide');
@@ -313,6 +396,35 @@
                         previewContainer.classList.add('preview');
                         previewContainer.classList.remove('hide');
                         previewContainer.innerHTML = msg.slice(PREFIX_PREVIEW.length);
+                    } else if (msg.startsWith(PREFIX_PLUGIN_RESULT)) {
+                        let result;
+                        try {
+                            result = JSON.parse(msg.slice(PREFIX_PLUGIN_RESULT.length));
+                        } catch (error) {
+                            console.error('Failed to parse editor action result:', error);
+                            return;
+                        }
+                        if (!result || typeof result !== 'object') return;
+                        const pending = pendingActions.get(result.id);
+                        if (!pending) return;
+                        pendingActions.delete(result.id);
+                        clearTimeout(pending.timeout);
+                        if (result.error) {
+                            pending.reject(new Error(result.error));
+                        } else if (element.value !== pending.content) {
+                            pending.reject(new Error('Editor content changed'));
+                        } else if (typeof result.content === 'string') {
+                            if (!Number.isInteger(result.cursor) || result.cursor < 0 || result.cursor > result.content.length) {
+                                pending.reject(new Error('Invalid editor action result'));
+                            } else {
+                                execUndoableReplace(element, result.content, result.cursor);
+                                pending.resolve(result);
+                            }
+                        } else if (typeof result.data === 'string') {
+                            pending.resolve(result);
+                        } else {
+                            pending.reject(new Error('Invalid editor action result'));
+                        }
                     } else if (msg.startsWith(PREFIX_FORMATTED)) {
                         const parts = msg.slice(PREFIX_FORMATTED.length).split(":");
                         const cursor = parseInt(parts.pop(), 10);
@@ -483,6 +595,14 @@
             area.dispatchEvent(new Event('input', {bubbles: true}));
         });
     };
+
+    window.goBlogEditor = Object.freeze({
+        applyAction: (element, request) => {
+            const state = editorStates.get(element);
+            if (!state) return Promise.reject(new Error('Editor WebSocket is not available'));
+            return state.runAction(request);
+        }
+    });
 
     document.querySelectorAll('#editor-create, #editor-update').forEach(setupWS);
     setupDraftSelector();

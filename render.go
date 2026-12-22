@@ -175,6 +175,7 @@ func (a *goBlog) checkRenderData(r *http.Request, data *renderData) {
 			loggedIn: a.isLoggedIn(r),
 		}
 	}
+	_, data.prc.editorPage = data.Data.(*editorRenderData)
 	if p, ok := data.Data.(*post); ok {
 		data.prc.post = p
 	} else {
@@ -189,11 +190,12 @@ func (a *goBlog) checkRenderData(r *http.Request, data *renderData) {
 // Plugins
 
 type pluginRenderContext struct {
-	blog     string
-	path     string
-	url      string
-	loggedIn bool
-	post     *post
+	blog       string
+	path       string
+	url        string
+	loggedIn   bool
+	editorPage bool
+	post       *post
 }
 
 func (d *pluginRenderContext) GetBlog() string {
@@ -217,4 +219,8 @@ func (d *pluginRenderContext) GetPost() plugintypes.Post {
 
 func (d *pluginRenderContext) IsLoggedIn() bool {
 	return d.loggedIn
+}
+
+func (d *pluginRenderContext) IsEditorPage() bool {
+	return d.editorPage
 }

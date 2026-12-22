@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 	"uuid"
@@ -20,6 +22,12 @@ import (
 	"go.goblog.app/app/pkgs/contenttype"
 	"go.goblog.app/app/pkgs/htmlbuilder"
 	"go.goblog.app/app/pkgs/minify"
+	"go.goblog.app/app/pkgs/plugintypes"
+)
+
+const (
+	editorPluginMessagePrefix       = "plugin:"
+	editorPluginResultMessagePrefix = "pluginresult:"
 )
 
 type editorWSMessage struct {
@@ -27,11 +35,31 @@ type editorWSMessage struct {
 	data   []byte
 }
 
+type editorPluginActionMessage struct {
+	ID          string `json:"id"`
+	Action      string `json:"action"`
+	Start       int    `json:"start"`
+	End         int    `json:"end"`
+	Data        string `json:"data"`
+	ContentHash string `json:"contentHash"`
+}
+
+type editorPluginResultMessage struct {
+	ID      string  `json:"id"`
+	Content *string `json:"content"`
+	Cursor  int     `json:"cursor"`
+	Data    string  `json:"data"`
+	Error   string  `json:"error,omitempty"`
+}
+
 type editorWSConnection struct {
-	conn    *ws.Conn
-	draftID string
-	preview bool
-	sendCh  chan editorWSMessage
+	conn      *ws.Conn
+	draftID   string
+	preview   bool
+	sendCh    chan editorWSMessage
+	contentMu sync.RWMutex
+	content   []byte
+	actionWG  sync.WaitGroup
 }
 
 func newEditorWSConnection(ctx context.Context, conn *ws.Conn, preview bool) *editorWSConnection {
@@ -68,6 +96,18 @@ func (ec *editorWSConnection) sendText(prefix string, data []byte) bool {
 	}
 }
 
+func (ec *editorWSConnection) setContent(content []byte) {
+	ec.contentMu.Lock()
+	defer ec.contentMu.Unlock()
+	ec.content = content
+}
+
+func (ec *editorWSConnection) contentSnapshot() []byte {
+	ec.contentMu.RLock()
+	defer ec.contentMu.RUnlock()
+	return ec.content
+}
+
 func (a *goBlog) serveEditorWebsocket(w http.ResponseWriter, r *http.Request) {
 	enablePreview := r.URL.Query().Get("preview") == "1"
 	enableSync := r.URL.Query().Get("sync") == "1"
@@ -86,8 +126,11 @@ func (a *goBlog) serveEditorWebsocket(w http.ResponseWriter, r *http.Request) {
 	defer c.Close(ws.StatusNormalClosure, "")
 	// Set cancel context
 	ctx, cancel := context.WithTimeout(r.Context(), time.Hour*6)
-	defer cancel()
 	ec := newEditorWSConnection(ctx, c, enablePreview)
+	defer func() {
+		cancel()
+		ec.actionWG.Wait()
+	}()
 	// Store connection to be able to send updates
 	var connectionID string
 	var draftID string
@@ -114,6 +157,7 @@ func (a *goBlog) serveEditorWebsocket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		initialRevision := bc.editorDraftRevision(draftID)
+		ec.setContent(initialState)
 		ec.draftID = draftID
 		connectionID = uuid.New().String()
 		fallbackDraft := requestedDraft != "" && requestedDraft != draftID
@@ -170,6 +214,10 @@ func (a *goBlog) serveEditorWebsocket(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		if mt == ws.MessageBinary {
+			if bytes.HasPrefix(messageBytes, []byte(editorPluginMessagePrefix)) {
+				a.queueEditorPluginAction(ctx, ec, blog, bytes.Clone(messageBytes[len(editorPluginMessagePrefix):]))
+				continue
+			}
 			if !enableSync {
 				continue
 			}
@@ -209,6 +257,7 @@ func (a *goBlog) serveEditorWebsocket(w http.ResponseWriter, r *http.Request) {
 			if !ackSent {
 				break
 			}
+			ec.setContent(content)
 			if enablePreview {
 				a.broadcastEditorPreview(blog, bc, draftID, content, savedRevision)
 			}
@@ -225,6 +274,7 @@ func (a *goBlog) serveEditorWebsocket(w http.ResponseWriter, r *http.Request) {
 		}
 		// Create preview
 		if enablePreview {
+			ec.setContent(messageBytes)
 			if !ec.sendText("", a.editorPreviewMessage(blog, messageBytes)) {
 				break
 			}
@@ -243,6 +293,7 @@ func (a *goBlog) sendNewEditorStateToAllConnections(bc *configBlog, origin, draf
 		if !ok || ec.draftID != draftID {
 			return true
 		}
+		ec.setContent(state)
 		if !ec.sendText("sync:", state) {
 			bc.esws.Delete(key)
 		}
@@ -300,6 +351,7 @@ func (a *goBlog) sendEditorStaleRecovery(ctx context.Context, blog string, bc *c
 		return
 	}
 	revision := bc.editorDraftRevision(ec.draftID)
+	ec.setContent(content)
 	ec.sendText("savefailed:", saveID)
 	ec.sendText("cleared:", nil)
 	ec.sendText("draftgen:", []byte(strconv.FormatUint(generation, 10)))
@@ -359,6 +411,117 @@ func sendEditorMessage(ctx context.Context, c *ws.Conn, prefix string, data []by
 		return errors.Join(err, w.Close())
 	}
 	return w.Close()
+}
+
+// EDITOR PLUGINS
+
+func (a *goBlog) queueEditorPluginAction(ctx context.Context, ec *editorWSConnection, blog string, message []byte) {
+	ec.actionWG.Go(func() {
+		actionCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		a.handleEditorPluginAction(actionCtx, ec, blog, message)
+	})
+}
+
+// editorContentHash identifies the content revision used for an editor action.
+func editorContentHash(content []byte) string {
+	hash := uint64(14695981039346656037)
+	for _, b := range content {
+		hash ^= uint64(b)
+		hash *= 1099511628211
+	}
+	return fmt.Sprintf("%016x", hash)
+}
+
+func (a *goBlog) handleEditorPluginAction(ctx context.Context, ec *editorWSConnection, blog string, message []byte) {
+	var request editorPluginActionMessage
+	response := editorPluginResultMessage{}
+	respondError := func(message string) {
+		response.Error = message
+		a.sendEditorPluginResult(ec, response)
+	}
+	if err := json.Unmarshal(message, &request); err != nil {
+		respondError("Invalid editor action")
+		return
+	}
+	response.ID = request.ID
+	content := ec.contentSnapshot()
+	contentString := string(content)
+	if request.ID == "" || len(request.ID) > 64 || request.Action == "" || len(request.Action) > 128 ||
+		len(request.ContentHash) != 16 {
+		respondError("Invalid editor action")
+		return
+	}
+	if request.ContentHash != editorContentHash(content) {
+		respondError("Editor content changed")
+		return
+	}
+	if request.Start < 0 || request.End < request.Start || request.End > jsLen(contentString) || !utf8.Valid(content) {
+		respondError("Invalid editor action")
+		return
+	}
+
+	action := plugintypes.EditorAction{
+		Action:  request.Action,
+		Blog:    blog,
+		Content: contentString,
+		Start:   jsPosToByteOffset(contentString, request.Start),
+		End:     jsPosToByteOffset(contentString, request.End),
+		Data:    request.Data,
+	}
+	result, handled, err := a.callEditorPlugins(ctx, action)
+	if err != nil {
+		response.Error = err.Error()
+	} else if !handled {
+		response.Error = "Unknown editor action"
+	} else if result.Content != nil && (!utf8.ValidString(*result.Content) || result.Cursor < 0 ||
+		result.Cursor > len(*result.Content) || (result.Cursor < len(*result.Content) &&
+		!utf8.RuneStart((*result.Content)[result.Cursor]))) {
+		response.Error = "Invalid editor result"
+	} else {
+		if result.Content != nil {
+			response.Content = result.Content
+			response.Cursor = byteOffsetToJsPos(*result.Content, result.Cursor)
+		}
+		response.Data = result.Data
+	}
+	a.sendEditorPluginResult(ec, response)
+}
+
+func (a *goBlog) callEditorPlugins(ctx context.Context, action plugintypes.EditorAction) (plugintypes.EditorResult, bool, error) {
+	type callResult struct {
+		result  plugintypes.EditorResult
+		handled bool
+		err     error
+	}
+	for i, p := range a.getPlugins(pluginEditorType) {
+		editor, ok := p.(plugintypes.Editor)
+		if !ok {
+			continue
+		}
+		result, ok := callPluginValue(a, pluginEditorType, i, func() callResult {
+			result, handled, err := editor.HandleEditorAction(ctx, action)
+			return callResult{result: result, handled: handled, err: err}
+		})
+		if !ok {
+			return plugintypes.EditorResult{}, true, errors.New("editor plugin failed")
+		}
+		if result.handled {
+			if result.err != nil {
+				return plugintypes.EditorResult{}, true, result.err
+			}
+			return result.result, true, nil
+		}
+	}
+	return plugintypes.EditorResult{}, false, nil
+}
+
+func (*goBlog) sendEditorPluginResult(ec *editorWSConnection, response editorPluginResultMessage) {
+	message, err := json.Marshal(response)
+	if err != nil {
+		return
+	}
+	ec.sendText(editorPluginResultMessagePrefix, message)
 }
 
 // FORMAT
@@ -474,6 +637,7 @@ func (a *goBlog) handleEditorFormat(ec *editorWSConnection, msg []byte) {
 	newContent := content[:start] + replacement + content[end:]
 	byteCursor := start + lo.If(start == end, cursorOffset).Else(cursorOffsetSelected)
 
+	ec.setContent([]byte(newContent))
 	// Send formatted content back with JS cursor position
 	ec.sendText("formatted:", fmt.Appendf(nil, "%s:%d", newContent, byteOffsetToJsPos(newContent, byteCursor)))
 }

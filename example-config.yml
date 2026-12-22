@@ -255,6 +255,14 @@ robotstxt:
 #         name: Jane Doe
 #         email: jane@example.com
 #         url: https://example.com
+#   - path: embedded:languagetool
+#     import: languagetool
+#     config:
+#       language: auto # Optional, LanguageTool language code (default is auto)
+#       level: picky # Optional, LanguageTool rule level
+#       endpoint: https://api.languagetoolplus.com/v2/check # Optional, default is the Plus/Premium endpoint; use https://api.languagetool.org/v2/check for the free public API
+#       username: YOUR_LANGUAGETOOL_USERNAME # Optional
+#       apikey: YOUR_LANGUAGETOOL_API_KEY # Optional
 
 # Blogs
 defaultBlog: en # Default blog (needed because you can define multiple blogs)

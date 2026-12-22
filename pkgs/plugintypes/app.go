@@ -231,3 +231,10 @@ type RenderContext interface {
 	// Check if user is logged in
 	IsLoggedIn() bool
 }
+
+// EditorPageContext is implemented by render contexts for the post editor.
+// Plugins can use it to avoid rendering editor UI on other pages.
+type EditorPageContext interface {
+	RenderContext
+	IsEditorPage() bool
+}

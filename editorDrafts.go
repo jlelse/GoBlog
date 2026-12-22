@@ -354,6 +354,7 @@ func (a *goBlog) clearEditorDraftAfterPublish(blog string, bc *configBlog, draft
 		if !ok || ec.draftID != draftKey {
 			return true
 		}
+		ec.setContent(nil)
 		if !ec.sendText("cleared:", nil) ||
 			!ec.sendText("draftgen:", []byte(strconv.FormatUint(generation, 10))) ||
 			!ec.sendText("sync:", []byte{}) {

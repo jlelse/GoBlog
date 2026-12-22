@@ -19,6 +19,7 @@ var _ plugintypes.App = &goBlog{}
 var _ plugintypes.Database = &database{}
 var _ plugintypes.Post = &post{}
 var _ plugintypes.RenderContext = &pluginRenderContext{}
+var _ plugintypes.EditorPageContext = &pluginRenderContext{}
 
 func TestAllEmbeddedPluginsLoad(t *testing.T) {
 	app := &goBlog{
@@ -31,6 +32,7 @@ func TestAllEmbeddedPluginsLoad(t *testing.T) {
 		{Path: "embedded:customcss", Import: "customcss"},
 		{Path: "embedded:demo", Import: "demo"},
 		{Path: "embedded:imagetooltips", Import: "imagetooltips"},
+		{Path: "embedded:languagetool", Import: "languagetool"},
 		{Path: "embedded:mcp", Import: "mcp"},
 		{Path: "embedded:snow", Import: "snow"},
 		{Path: "embedded:socialspec", Import: "socialspec"},
@@ -221,18 +223,21 @@ func TestEmbeddedPluginAssetInitializers(t *testing.T) {
 		{Path: "embedded:aitldr", Import: "aitldr"},
 		{Path: "embedded:customcss", Import: "customcss", Config: map[string]any{"file": cssFile}},
 		{Path: "embedded:imagetooltips", Import: "imagetooltips"},
+		{Path: "embedded:languagetool", Import: "languagetool"},
 		{Path: "embedded:snow", Import: "snow"},
 	}
 	require.NoError(t, app.initConfig(false))
 	require.NoError(t, app.initPlugins())
 
-	assert.Len(t, app.getPlugins(pluginAssetInitializerType), 4)
+	assert.Len(t, app.getPlugins(pluginAssetInitializerType), 5)
 	for range 2 {
 		require.NoError(t, app.initTemplateAssets())
 		for _, name := range []string{
 			"aitldr.css",
 			"plugincustomcss.css",
 			"imagetooltips.js",
+			"languagetool.css",
+			"languagetool.js",
 			"snow.css",
 			"snow.js",
 		} {

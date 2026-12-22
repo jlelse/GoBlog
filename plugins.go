@@ -28,6 +28,7 @@ const (
 	pluginSetConfigType        = "setconfig"
 	pluginAssetInitializerType = "assetinitializer"
 	pluginRoutesType           = "routes"
+	pluginEditorType           = "editor"
 	pluginUIType               = "ui"
 	pluginUI2Type              = "ui2"
 	pluginExecType             = "exec"
@@ -55,6 +56,7 @@ func (a *goBlog) initPlugins() error {
 			pluginSetConfigType:        reflect.TypeFor[plugintypes.SetConfig](),
 			pluginAssetInitializerType: reflect.TypeFor[plugintypes.AssetInitializer](),
 			pluginRoutesType:           reflect.TypeFor[plugintypes.Routes](),
+			pluginEditorType:           reflect.TypeFor[plugintypes.Editor](),
 			pluginUIType:               reflect.TypeFor[plugintypes.UI](),
 			pluginUI2Type:              reflect.TypeFor[plugintypes.UI2](),
 			pluginExecType:             reflect.TypeFor[plugintypes.Exec](),

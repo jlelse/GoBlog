@@ -196,6 +196,28 @@ plugins:
 
 No configuration options.
 
+### LanguageTool
+
+**Path:** `embedded:languagetool` | **Import:** `languagetool`
+
+Adds LanguageTool grammar and style suggestions to the editor. The backend excludes front matter from checks. Checking and replacement suggestions both use the server-side editor plugin API; the browser does not call a separate LanguageTool endpoint.
+
+```yaml
+plugins:
+  - path: embedded:languagetool
+    import: languagetool
+    config:
+      language: en-US  # Optional, default is auto
+      level: picky     # Optional, LanguageTool rule level
+      endpoint: https://api.languagetoolplus.com/v2/check  # Optional, defaults to LanguageTool Plus/Premium
+      username: YOUR_LANGUAGETOOL_USERNAME  # Optional
+      apikey: YOUR_LANGUAGETOOL_API_KEY     # Optional
+```
+
+The default endpoint is intended for LanguageTool Plus/Premium. For the free public API, set `endpoint` to `https://api.languagetool.org/v2/check`.
+
+The editor's text is sent to the configured LanguageTool endpoint for checking, so use an endpoint appropriate for your content's privacy requirements.
+
 ### Telegram Bot
 
 **Path:** `embedded:telegrambot` | **Import:** `telegrambot`
@@ -301,6 +323,7 @@ Plugins can implement multiple interfaces:
 - **AssetInitializer** - Compile plugin assets after template assets are initialized
 - **Exec** - Run background tasks (runs in goroutine)
 - **Routes** - Register HTTP routes
+- **Editor** - Handle server-side actions using the current editor content
 - **Middleware** - HTTP middleware with priority
 - **UI** - Modify rendered HTML (stream-based)
 - **UI2** - Modify rendered HTML (DOM-based with goquery)
@@ -324,6 +347,8 @@ func (p *plugin) ShouldRender(rc plugintypes.RenderContext) bool {
 ```
 
 The filter also has access to the blog name, full URL, request path, and current post on single-post pages through the `RenderContext`, so it can target specific blogs, pages, or posts without extra database lookups. This is especially useful for `UI2`/`UISummary`/`UIPost`/`UIFooter` plugins, which otherwise would cause GoBlog to parse every rendered HTML page with goquery.
+
+Editor-only plugins can additionally type-assert `plugintypes.EditorPageContext` and use `IsEditorPage()` in `ShouldRender`. This explicitly identifies editor rendering without parsing the HTML or relying on URL suffixes, which can also match ordinary posts.
 
 See [plugintypes documentation](https://pkg.go.dev/go.goblog.app/app/pkgs/plugintypes) for details.
 
@@ -354,9 +379,47 @@ Leave `Method` empty to match all HTTP methods. Set `Blog` to a blog code to reg
 
 Plugins that compile JavaScript or CSS during startup can implement `plugintypes.AssetInitializer`. GoBlog calls `InitAssets()` from template asset initialization after the core assets have been registered. This makes the plugin's asset hashes available for the initial Content Security Policy and asset routes. Assets should not be compiled lazily during HTML rendering because the response's CSP may already have been computed.
 
+### Editor Actions
+
+Editor plugins let editor JavaScript run server-side actions against the current editor content. Implement `plugintypes.Editor` and return it from `GetPlugin`:
+
+```go
+func (p *plugin) HandleEditorAction(
+    ctx context.Context,
+    action plugintypes.EditorAction,
+) (plugintypes.EditorResult, bool, error) {
+    if action.Action != "example.replace" {
+        return plugintypes.EditorResult{}, false, nil
+    }
+    if action.Start < 0 || action.End < action.Start || action.End > len(action.Content) {
+        return plugintypes.EditorResult{}, true, fmt.Errorf("invalid range")
+    }
+    content := action.Content[:action.Start] + action.Data + action.Content[action.End:]
+    return plugintypes.EditorResult{
+        Content: &content,
+        Cursor: action.Start + len(action.Data),
+    }, true, nil
+}
+```
+
+`Action` is a plugin-defined, preferably namespaced action name. The first plugin that returns `handled: true` wins. GoBlog provides the current editor text in `Content`, the blog code in `Blog`, and optional plugin data in `Data`. `Start` and `End` are UTF-8 byte offsets. Return a nil `Content` for data-only actions, or a complete replacement and UTF-8 byte cursor to edit the editor content.
+
+From editor JavaScript, call:
+
+```js
+await window.goBlogEditor.applyAction(textarea, {
+  action: 'example.replace',
+  start: textarea.selectionStart,
+  end: textarea.selectionEnd,
+  data: 'replacement'
+});
+```
+
+JavaScript offsets are UTF-16 code units. The browser sends only action metadata and a content hash; GoBlog derives the text from its server-side editor state and rejects stale actions. Edit results are applied through the normal undoable replacement path, preserving undo/redo, drafts, previews, and `input` listeners.
+
 ### Error Handling
 
-Calls into plugins are isolated. If a plugin panics during `SetConfig`, `SetApp`, `Exec`, a post hook, `BlockedBots`, `UIImgAttributes`, or HTML rendering, GoBlog logs the panic and continues without the plugin's contribution. A plugin middleware whose `Prio` or `Handler` panics is skipped. If an HTTP route handler panics before starting its response, GoBlog returns its 500 error page; if the response has already started, the panic is only logged. A panic while declaring routes is logged and that plugin's routes are skipped.
+Calls into plugins are isolated. If a plugin panics during `SetConfig`, `SetApp`, `Exec`, a post hook, an editor action, `BlockedBots`, `UIImgAttributes`, or HTML rendering, GoBlog logs the panic and continues without the plugin's contribution. A plugin middleware whose `Prio` or `Handler` panics is skipped. If an HTTP route handler panics before starting its response, GoBlog returns its 500 error page; if the response has already started, the panic is only logged. A panic while declaring routes is logged and that plugin's routes are skipped.
 
 Plugin loading errors and invalid route definitions still prevent startup, so configuration mistakes are visible immediately.
 
