@@ -11,9 +11,11 @@ import (
 
 // cacheRecorder is a thread-safe implementation of http.ResponseWriter
 type cacheRecorder struct {
-	mu   sync.Mutex
-	item cacheItem
-	done bool
+	mu     sync.Mutex
+	item   cacheItem
+	done   bool
+	key    string
+	parent http.ResponseWriter
 }
 
 type cacheItem struct {
@@ -25,8 +27,10 @@ type cacheItem struct {
 	gzip, zstd []byte
 }
 
-func newCacheRecorder() *cacheRecorder {
+func newCacheRecorder(key string, parent http.ResponseWriter) *cacheRecorder {
 	return &cacheRecorder{
+		key:    key,
+		parent: parent,
 		item: cacheItem{
 			code:   http.StatusOK,
 			header: make(http.Header),

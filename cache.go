@@ -46,6 +46,28 @@ const (
 
 type cacheGeneration = singleflightx.Group[string, *cacheItem]
 
+func cacheRenderingKeyPresent(w http.ResponseWriter, key string) bool {
+	for w != nil {
+		if cr, ok := w.(*cacheRecorder); ok {
+			if cr.key == key {
+				return true
+			}
+			w = cr.parent
+			continue
+		}
+		unwrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return false
+		}
+		next := unwrapper.Unwrap()
+		if next == w {
+			return false
+		}
+		w = next
+	}
+	return false
+}
+
 type cache struct {
 	generation atomic.Pointer[cacheGeneration]
 	saveMu     sync.Mutex
@@ -93,9 +115,13 @@ func (a *goBlog) CacheMiddleware(next http.Handler) http.Handler {
 		}
 
 		key := generateCacheKey(r)
+		if cacheRenderingKeyPresent(w, key) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		generation := a.cache.generation.Load()
 		ci, _, _ := generation.Do(key, func() (*cacheItem, error) {
-			return a.cache.getOrCreateCache(generation, key, next, r), nil
+			return a.cache.getOrCreateCache(generation, key, w, next, r), nil
 		})
 
 		a.serveCachedResponse(w, r, ci)
@@ -224,7 +250,7 @@ func (a *goBlog) serveCachedResponse(w http.ResponseWriter, r *http.Request, ci 
 	_, _ = w.Write(body)
 }
 
-func (c *cache) getOrCreateCache(generation *cacheGeneration, key string, next http.Handler, r *http.Request) *cacheItem {
+func (c *cache) getOrCreateCache(generation *cacheGeneration, key string, w http.ResponseWriter, next http.Handler, r *http.Request) *cacheItem {
 	if rItem, ok := c.c.Get(key); ok {
 		return rItem
 	}
@@ -237,7 +263,7 @@ func (c *cache) getOrCreateCache(generation *cacheGeneration, key string, next h
 	cr := r.Clone(newCancelCtx)
 	removeConditionalHeaders(cr)
 
-	rec := newCacheRecorder()
+	rec := newCacheRecorder(key, w)
 	next.ServeHTTP(rec, cr)
 	item := rec.finish()
 

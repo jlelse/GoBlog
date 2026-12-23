@@ -524,6 +524,10 @@ func (t *writeTracker) WriteHeader(statusCode int) {
 	t.ResponseWriter.WriteHeader(statusCode)
 }
 
+func (t *writeTracker) Unwrap() http.ResponseWriter {
+	return t.ResponseWriter
+}
+
 // respondWithMinified streams the output of write to w, minified according to
 // the given media type. Generation and minification are pipelined through an
 // io.Pipe. If an error occurs before anything was sent to the client, an error

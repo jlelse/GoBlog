@@ -101,8 +101,60 @@ func Benchmark_cache_getCache(b *testing.B) {
 		_, _ = io.WriteString(w, "abcdefghijklmnopqrstuvwxyz")
 		_, _ = w.Write([]byte("abcdefghijklmnopqrstuvwxyz"))
 	})
+	baseWriter := httptest.NewRecorder()
 	for i := 0; b.Loop(); i++ {
-		c.getOrCreateCache(c.generation.Load(), strconv.Itoa(i), handler, req)
+		c.getOrCreateCache(c.generation.Load(), strconv.Itoa(i), baseWriter, handler, req)
+	}
+}
+
+type cacheTestUnwrapWriter struct {
+	http.ResponseWriter
+}
+
+func (w *cacheTestUnwrapWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func TestCacheMiddlewareNestedSameKeyDoesNotDeadlock(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		wrapped bool
+	}{
+		{name: "direct"},
+		{name: "wrapped writer", wrapped: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &goBlog{cfg: createDefaultTestConfig(t)}
+			inner := app.CacheMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, "ok")
+			}))
+			var next http.Handler = inner
+			if tc.wrapped {
+				next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					inner.ServeHTTP(&cacheTestUnwrapWriter{ResponseWriter: w}, r)
+				})
+			}
+			handler := app.CacheMiddleware(publicCache(next))
+			t.Cleanup(func() { app.cache.c.Close() })
+
+			serve := func() string {
+				rec := httptest.NewRecorder()
+				done := make(chan struct{})
+				go func() {
+					handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/page", nil))
+					close(done)
+				}()
+				select {
+				case <-done:
+				case <-time.After(2 * time.Second):
+					t.Fatal("nested CacheMiddleware deadlocked on the same cache key")
+				}
+				return rec.Body.String()
+			}
+
+			assert.Equal(t, "ok", serve())
+			assert.Equal(t, "ok", serve())
+		})
 	}
 }
 

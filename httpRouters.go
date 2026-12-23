@@ -486,8 +486,8 @@ func (a *goBlog) blogContactRouter(conf *configBlog) func(r chi.Router) {
 		if cc := conf.Contact; cc != nil && cc.Enabled {
 			contactPath := conf.getRelativePath(cmp.Or(cc.Path, defaultContactPath))
 			r.Route(contactPath, func(r chi.Router) {
-				r.Use(a.privateModeHandler, publicCache, a.CacheMiddleware)
-				r.Get("/", a.serveContactForm)
+				r.Use(a.privateModeHandler)
+				r.With(publicCache, a.CacheMiddleware).Get("/", a.serveContactForm)
 				r.With(browserForms.Handler, a.captchaMiddleware, bodylimit.BodyLimit(bodylimit.MB)).Post("/", a.sendContactSubmission)
 			})
 		}
