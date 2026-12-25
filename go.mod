@@ -26,7 +26,7 @@ require (
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/gofrs/flock v0.13.2
 	github.com/gophertools/requests/v2 v2.26.0
-	github.com/goplus/ixgo v1.2.12
+	github.com/goplus/ixgo v1.3.0
 	github.com/goplus/reflectx v1.8.6
 	github.com/gorilla/sessions v1.4.0
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
@@ -35,14 +35,14 @@ require (
 	github.com/justinas/alice v1.2.0
 	github.com/kaorimatz/go-opml v0.0.0-20210201121027-bc8e2852d7f9
 	github.com/klauspost/compress v1.21.0
-	github.com/kovidgoyal/imaging v1.10.1
+	github.com/kovidgoyal/imaging v1.11.0
 	github.com/lopezator/migrator v0.3.1
 	github.com/mattn/go-mastodon v0.0.13
 	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/mergestat/timediff v0.0.4
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/mmcdole/gofeed/v2 v2.0.1
-	github.com/nicholas-fedor/shoutrrr v0.27.0
+	github.com/nicholas-fedor/shoutrrr v0.28.0
 	github.com/paulmach/go.geojson v1.5.0
 	github.com/pquerna/otp v1.5.0
 	github.com/samber/go-singleflightx v1.0.0
@@ -100,7 +100,6 @@ require (
 	github.com/miekg/dns v1.1.74 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/philhofer/fwd v1.2.1 // indirect
-	github.com/rwcarlsen/goexif v0.0.0-20190401172101-9e8deecbddbd // indirect
 	github.com/sagikazarmark/locafero v0.12.0 // indirect
 	github.com/spf13/afero v1.16.1 // indirect
 	github.com/spf13/pflag v1.1.0 // indirect
@@ -108,7 +107,7 @@ require (
 	github.com/tdewolff/parse/v2 v2.25.0 // indirect
 	github.com/tinylib/msgp v1.6.5 // indirect
 	github.com/visualfc/funcval v0.1.5 // indirect
-	github.com/visualfc/gid v0.3.6 // indirect
+	github.com/visualfc/gid v0.3.7 // indirect
 	github.com/visualfc/goembed v0.3.4 // indirect
 	github.com/visualfc/xtype v0.3.3 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
