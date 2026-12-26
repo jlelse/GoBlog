@@ -488,6 +488,91 @@ func buildPostsQuery(c *postsRequestConfig, selection string) (query string, arg
 	return buildPostsQueryWithOrder(c, selection, true)
 }
 
+// addPublishedRangeFilter adds an index-friendly range filter for local calendar dates.
+// Posts are stored as canonical UTC RFC 3339 strings, so UTC boundaries computed from
+// time.Local match the previous tolocal() comparison and follow TZ changes at query time.
+func addPublishedRangeFilter(queryBuilder *strings.Builder, args *[]any, year, month, day int) {
+	if year < 1 || year > 9999 {
+		queryBuilder.WriteString(" and 0")
+		return
+	}
+	startYear, startMonth, startDay := year, cmp.Or(month, 1), cmp.Or(day, 1)
+	// Validate the requested UTC calendar date instead of letting time.Date normalize
+	// invalid input like 2021-13 or 2021-05-32 into a different valid period.
+	startDate := time.Date(startYear, time.Month(startMonth), startDay, 0, 0, 0, 0, time.UTC)
+	if startDate.Year() != startYear || int(startDate.Month()) != startMonth || startDate.Day() != startDay {
+		queryBuilder.WriteString(" and 0")
+		return
+	}
+	var endDate time.Time
+	switch {
+	case day != 0:
+		endDate = startDate.AddDate(0, 0, 1)
+	case month != 0:
+		endDate = startDate.AddDate(0, 1, 0)
+	default:
+		endDate = startDate.AddDate(1, 0, 0)
+	}
+	start := localDateStart(startYear, startMonth, startDay)
+	end := localDateStart(endDate.Year(), int(endDate.Month()), endDate.Day())
+	if !end.After(start) {
+		queryBuilder.WriteString(" and 0")
+		return
+	}
+	queryBuilder.WriteString(" and published >= @publishedstart and published < @publishedend")
+	*args = append(*args,
+		sql.Named("publishedstart", formatUTCUpperBound(start, false)),
+		sql.Named("publishedend", formatUTCUpperBound(end, true)),
+	)
+}
+
+// localDateStart returns the first instant whose local calendar date is at least
+// the requested date. Midnight may not exist (DST gap) or may occur twice
+// (DST fall-back); in both cases time.Date alone is not enough.
+func localDateStart(year, month, day int) time.Time {
+	start := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.Local)
+	y, m, d := start.Date()
+	targetDate := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
+	actualDate := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	if actualDate.Before(targetDate) {
+		// A forward transition skipped local midnight; the transition instant is
+		// the first instant with a local date at or after the requested date.
+		if _, end := start.ZoneBounds(); !end.IsZero() {
+			return end
+		}
+		return start
+	}
+	if actualDate.Equal(targetDate) {
+		// If the previous second is still on the requested local date, midnight
+		// occurs twice. Find the earlier occurrence using the previous zone offset.
+		if prev := start.Add(-time.Second); sameLocalDate(prev, year, month, day) {
+			if periodStart, _ := start.ZoneBounds(); !periodStart.IsZero() && !periodStart.After(start) {
+				_, prevOffset := periodStart.Add(-time.Second).Zone()
+				earlier := targetDate.Add(-time.Duration(prevOffset) * time.Second).In(time.Local)
+				if earlier.Before(start) && sameLocalDate(earlier, year, month, day) {
+					return earlier
+				}
+			}
+		}
+	}
+	return start
+}
+
+func sameLocalDate(t time.Time, year, month, day int) bool {
+	y, m, d := t.In(time.Local).Date()
+	return y == year && int(m) == month && d == day
+}
+
+// formatUTCUpperBound formats canonical UTC timestamps. For the exclusive end
+// boundary, year 10000 is clamped after the last representable year-9999 timestamp.
+func formatUTCUpperBound(t time.Time, upper bool) string {
+	utc := t.UTC()
+	if upper && utc.Year() > 9999 {
+		return "9999-12-31T23:59:59Z~"
+	}
+	return utc.Format(time.RFC3339)
+}
+
 func buildPostsQueryWithOrder(c *postsRequestConfig, selection string, ordered bool) (query string, args []any, err error) {
 	queryBuilder := builderpool.Get()
 	defer builderpool.Put(queryBuilder)
@@ -621,20 +706,31 @@ func buildPostsQueryWithOrder(c *postsRequestConfig, selection string, ordered b
 		}
 		queryBuilder.WriteString(")")
 	}
-	if c.publishedYear != 0 {
-		queryBuilder.WriteString(" and substr(tolocal(published), 1, 4) = @publishedyear")
-		args = append(args, sql.Named("publishedyear", fmt.Sprintf("%0004d", c.publishedYear)))
-	}
-	if c.publishedMonth != 0 {
-		queryBuilder.WriteString(" and substr(tolocal(published), 6, 2) = @publishedmonth")
-		args = append(args, sql.Named("publishedmonth", fmt.Sprintf("%02d", c.publishedMonth)))
-	}
-	if c.publishedDay != 0 {
-		queryBuilder.WriteString(" and substr(tolocal(published), 9, 2) = @publishedday")
-		args = append(args, sql.Named("publishedday", fmt.Sprintf("%02d", c.publishedDay)))
+	switch {
+	case c.publishedYear != 0 && c.publishedMonth != 0 && c.publishedDay != 0:
+		addPublishedRangeFilter(queryBuilder, &args, c.publishedYear, c.publishedMonth, c.publishedDay)
+	case c.publishedYear != 0 && c.publishedMonth != 0:
+		addPublishedRangeFilter(queryBuilder, &args, c.publishedYear, c.publishedMonth, 0)
+	case c.publishedYear != 0:
+		addPublishedRangeFilter(queryBuilder, &args, c.publishedYear, 0, 0)
+		if c.publishedDay != 0 {
+			// Day without month cannot be a single range; keep the tolocal fallback.
+			queryBuilder.WriteString(" and substr(tolocal(published), 9, 2) = @publishedday")
+			args = append(args, sql.Named("publishedday", fmt.Sprintf("%02d", c.publishedDay)))
+		}
+	default:
+		// Month/day without year cannot be expressed as a single range.
+		if c.publishedMonth != 0 {
+			queryBuilder.WriteString(" and substr(tolocal(published), 6, 2) = @publishedmonth")
+			args = append(args, sql.Named("publishedmonth", fmt.Sprintf("%02d", c.publishedMonth)))
+		}
+		if c.publishedDay != 0 {
+			queryBuilder.WriteString(" and substr(tolocal(published), 9, 2) = @publishedday")
+			args = append(args, sql.Named("publishedday", fmt.Sprintf("%02d", c.publishedDay)))
+		}
 	}
 	if !c.publishedBefore.IsZero() {
-		queryBuilder.WriteString(" and toutc(published) < @publishedbefore")
+		queryBuilder.WriteString(" and published != '' and published < @publishedbefore")
 		args = append(args, sql.Named("publishedbefore", c.publishedBefore.UTC().Format(time.RFC3339)))
 	}
 	if c.usesFile != "" {

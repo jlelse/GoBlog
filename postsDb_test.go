@@ -9,6 +9,263 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func Test_postsPublishedDateRangeTimezone(t *testing.T) {
+	oldLocal := time.Local
+	time.Local = time.FixedZone("UTC+2", 2*60*60)
+	t.Cleanup(func() { time.Local = oldLocal })
+
+	app := &goBlog{cfg: createDefaultTestConfig(t)}
+	require.NoError(t, app.initConfig(false))
+
+	for path, published := range map[string]string{
+		"/a": "2020-12-31T21:59:59Z", // 2020-12-31 23:59:59 local
+		"/b": "2020-12-31T22:00:00Z", // 2021-01-01 00:00:00 local
+		"/c": "2021-01-31T22:00:00Z", // 2021-02-01 00:00:00 local
+		"/d": "2021-02-28T22:00:00Z", // 2021-03-01 00:00:00 local
+		"/e": "",                     // no date
+	} {
+		err := app.db.savePost(&post{
+			Path:       path,
+			Content:    "Date filter test",
+			Published:  published,
+			Blog:       app.cfg.DefaultBlog,
+			Section:    "test",
+			Status:     statusPublished,
+			Visibility: visibilityPublic,
+		}, &postCreationOptions{isNew: true})
+		require.NoError(t, err)
+	}
+
+	count := func(cfg *postsRequestConfig) int {
+		t.Helper()
+		n, err := app.db.countPosts(cfg)
+		require.NoError(t, err)
+		return n
+	}
+
+	cfg := func(year, month, day int, before time.Time) *postsRequestConfig {
+		return &postsRequestConfig{
+			blogs:           []string{app.cfg.DefaultBlog},
+			status:          []postStatus{statusPublished},
+			visibility:      []postVisibility{visibilityPublic},
+			publishedYear:   year,
+			publishedMonth:  month,
+			publishedDay:    day,
+			publishedBefore: before,
+		}
+	}
+
+	assert.Equal(t, 1, count(cfg(2020, 0, 0, time.Time{})))
+	assert.Equal(t, 3, count(cfg(2021, 0, 0, time.Time{})))
+	assert.Equal(t, 1, count(cfg(2021, 1, 0, time.Time{})))
+	assert.Equal(t, 1, count(cfg(2021, 2, 0, time.Time{})))
+	assert.Equal(t, 1, count(cfg(2021, 3, 0, time.Time{})))
+	assert.Equal(t, 1, count(cfg(2021, 1, 1, time.Time{})))
+	assert.Equal(t, 1, count(cfg(2020, 12, 31, time.Time{})))
+	assert.Equal(t, 1, count(cfg(0, 2, 0, time.Time{})))
+	assert.Equal(t, 3, count(cfg(0, 0, 1, time.Time{})))
+	assert.Equal(t, 3, count(cfg(2021, 0, 1, time.Time{})))
+	assert.Equal(t, 0, count(cfg(2021, 13, 0, time.Time{})))
+	assert.Equal(t, 0, count(cfg(2021, 5, 32, time.Time{})))
+	assert.Equal(t, 0, count(cfg(2021, 0, 32, time.Time{})))
+	assert.Equal(t, 0, count(cfg(10000, 0, 0, time.Time{})))
+	assert.Equal(t, 0, count(cfg(-1, 0, 0, time.Time{})))
+	// Empty published dates must not match publishedBefore.
+	before := time.Date(2020, 12, 31, 22, 0, 0, 0, time.UTC)
+	assert.Equal(t, 1, count(cfg(0, 0, 0, before)))
+
+	// Same stored timestamps, different local timezone.
+	time.Local = time.UTC
+	assert.Equal(t, 2, count(cfg(2020, 0, 0, time.Time{})))
+	assert.Equal(t, 2, count(cfg(2021, 0, 0, time.Time{})))
+	assert.Equal(t, 1, count(cfg(2021, 1, 0, time.Time{})))
+	assert.Equal(t, 1, count(cfg(2021, 2, 0, time.Time{})))
+	assert.Equal(t, 0, count(cfg(2021, 0, 1, time.Time{})))
+	assert.Equal(t, 1, count(cfg(0, 0, 0, before)))
+}
+
+func Test_postsPublishedDateRangeDST(t *testing.T) {
+	tests := []struct {
+		location string
+		year     int
+		month    int
+		posts    map[string]string
+		expected []struct {
+			day  int
+			want int
+		}
+	}{
+		{
+			location: "America/Santiago",
+			year:     2024,
+			month:    9,
+			posts: map[string]string{
+				"/before": "2024-09-08T03:30:00Z", // 2024-09-07 23:30 -04
+				"/start":  "2024-09-08T04:00:00Z", // 2024-09-08 01:00 -03 (midnight skipped)
+				"/end":    "2024-09-09T02:59:59Z", // 2024-09-08 23:59:59 -03
+				"/next":   "2024-09-09T03:00:00Z", // 2024-09-09 00:00 -03
+			},
+			expected: []struct {
+				day  int
+				want int
+			}{
+				{7, 1},
+				{8, 2},
+				{9, 1},
+			},
+		},
+		{
+			location: "Asia/Amman",
+			year:     2015,
+			month:    10,
+			posts: map[string]string{
+				"/a": "2015-10-29T20:30:00Z", // 2015-10-29 23:30 +03
+				"/b": "2015-10-29T21:30:00Z", // 2015-10-30 00:30 +03 (first midnight)
+				"/c": "2015-10-29T22:30:00Z", // 2015-10-30 00:30 +02 (second midnight)
+				"/d": "2015-10-30T21:00:00Z", // 2015-10-30 23:00 +02
+				"/e": "2015-10-30T22:00:00Z", // 2015-10-31 00:00 +02
+			},
+			expected: []struct {
+				day  int
+				want int
+			}{
+				{29, 1},
+				{30, 3},
+				{31, 1},
+			},
+		},
+		{
+			location: "Pacific/Apia",
+			year:     2011,
+			month:    12,
+			posts: map[string]string{
+				"/a": "2011-12-29T10:30:00Z", // 2011-12-29 00:30 -10
+				"/b": "2011-12-30T09:30:00Z", // 2011-12-29 23:30 -10
+				"/c": "2011-12-30T10:30:00Z", // 2011-12-31 00:30 +14 (Dec 30 skipped)
+			},
+			expected: []struct {
+				day  int
+				want int
+			}{
+				{29, 2},
+				{30, 0},
+				{31, 1},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.location, func(t *testing.T) {
+			loc, err := time.LoadLocation(tt.location)
+			if err != nil {
+				t.Skipf("timezone data not available: %v", err)
+			}
+			oldLocal := time.Local
+			time.Local = loc
+			t.Cleanup(func() { time.Local = oldLocal })
+
+			app := &goBlog{cfg: createDefaultTestConfig(t)}
+			require.NoError(t, app.initConfig(false))
+
+			for path, published := range tt.posts {
+				err := app.db.savePost(&post{
+					Path:       path,
+					Content:    "DST filter test",
+					Published:  published,
+					Blog:       app.cfg.DefaultBlog,
+					Section:    "test",
+					Status:     statusPublished,
+					Visibility: visibilityPublic,
+				}, &postCreationOptions{isNew: true})
+				require.NoError(t, err)
+			}
+
+			count := func(year, month, day int) int {
+				t.Helper()
+				n, err := app.db.countPosts(&postsRequestConfig{
+					blogs:          []string{app.cfg.DefaultBlog},
+					status:         []postStatus{statusPublished},
+					visibility:     []postVisibility{visibilityPublic},
+					publishedYear:  year,
+					publishedMonth: month,
+					publishedDay:   day,
+				})
+				require.NoError(t, err)
+				return n
+			}
+
+			for _, expected := range tt.expected {
+				assert.Equal(t, expected.want, count(tt.year, tt.month, expected.day), "day %d", expected.day)
+			}
+			assert.Equal(t, len(tt.posts), count(tt.year, tt.month, 0), "month")
+			assert.Equal(t, len(tt.posts), count(tt.year, 0, 0), "year")
+		})
+	}
+}
+
+func Test_postsArchiveQueryUsesPublishedIndex(t *testing.T) {
+	app := &goBlog{cfg: createDefaultTestConfig(t)}
+	require.NoError(t, app.initConfig(false))
+	cfg := &postsRequestConfig{
+		blogs:          []string{app.cfg.DefaultBlog},
+		status:         []postStatus{statusPublished},
+		visibility:     []postVisibility{visibilityPublic},
+		publishedYear:  2021,
+		publishedMonth: 6,
+		publishedDay:   15,
+	}
+	q, args, err := buildPostsQueryWithOrder(cfg, "1", false)
+	require.NoError(t, err)
+	rows, err := app.db.Query("explain query plan select count(*) from ("+q+")", args...)
+	require.NoError(t, err)
+	defer rows.Close()
+	var plan string
+	for rows.Next() {
+		var a, b, c int
+		var detail string
+		require.NoError(t, rows.Scan(&a, &b, &c, &detail))
+		plan += detail + "\n"
+	}
+	require.NoError(t, rows.Err())
+	assert.Contains(t, plan, "index_posts_published_filter")
+}
+
+func BenchmarkArchiveFilter(b *testing.B) {
+	app := &goBlog{cfg: createDefaultTestConfig(b)}
+	require.NoError(b, app.initConfig(false))
+	_, err := app.db.Exec(`with recursive ids(i) as (
+		select 1 union all select i+1 from ids where i < 10000
+	) insert into posts(path, blog, section, status, visibility, published, content)
+	select '/post/' || i, ?, 'posts', 'published', 'public',
+		strftime('%Y-%m-%dT%H:%M:%SZ', '2020-01-01', '+' || (i * 2) || ' hours'), 'post' from ids`, app.cfg.DefaultBlog)
+	require.NoError(b, err)
+	cfg := &postsRequestConfig{
+		blogs:          []string{app.cfg.DefaultBlog},
+		status:         []postStatus{statusPublished},
+		visibility:     []postVisibility{visibilityPublic},
+		publishedYear:  2021,
+		publishedMonth: 6,
+		publishedDay:   15,
+	}
+	b.Run("count", func(b *testing.B) {
+		for b.Loop() {
+			n, err := app.db.countPosts(cfg)
+			if err != nil || n == 0 {
+				b.Fatalf("count = %d, err = %v", n, err)
+			}
+		}
+	})
+	b.Run("firstPage", func(b *testing.B) {
+		page := *cfg
+		page.limit = 10
+		for b.Loop() {
+			posts, err := app.getPosts(&page)
+			if err != nil || len(posts) != 10 {
+				b.Fatalf("unexpected page: %v, err = %v", posts, err)
+			}
+		}
+	})
+}
+
 func BenchmarkIndexPagination(b *testing.B) {
 	app := &goBlog{cfg: createDefaultTestConfig(b)}
 	require.NoError(b, app.initConfig(false))
