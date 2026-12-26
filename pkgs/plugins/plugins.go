@@ -13,6 +13,8 @@ import (
 	"sync"
 
 	"github.com/goplus/ixgo"
+	// Register the ixgo interpreter backend used to run plugins.
+	_ "github.com/goplus/ixgo/backend/stack" //nolint:revive
 	"golang.org/x/tools/go/ssa"
 
 	// Register the host packages available to plugins.
