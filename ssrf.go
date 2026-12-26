@@ -70,36 +70,62 @@ func isBlockedNetwork(ip netip.Addr) bool {
 	return false
 }
 
-func checkSSRFHost(host string) error {
+func resolveSSRFHost(ctx context.Context, host string) ([]netip.Addr, error) {
 	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
 		if isBlockedNetwork(ip) {
-			return fmt.Errorf("blocked IP address %s", ip)
+			return nil, fmt.Errorf("blocked IP address %s", ip)
 		}
-		return nil
+		return []netip.Addr{ip}, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	lookupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	ips, err := net.DefaultResolver.LookupNetIP(lookupCtx, "ip", host)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("host %q resolved to no IP addresses", host)
+	}
+	resolved := make([]netip.Addr, 0, len(ips))
 	for _, ip := range ips {
+		ip = ip.Unmap()
 		if isBlockedNetwork(ip) {
-			return fmt.Errorf("host %q resolves to blocked IP address %s", host, ip)
+			return nil, fmt.Errorf("host %q resolves to blocked IP address %s", host, ip)
 		}
+		resolved = append(resolved, ip)
 	}
-	return nil
+	return resolved, nil
+}
+
+func checkSSRFHost(host string) error {
+	_, err := resolveSSRFHost(context.Background(), host)
+	return err
 }
 
 func newSSRFGuardDialContext(dial func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, _, err := net.SplitHostPort(addr)
+		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, err
 		}
-		if err := checkSSRFHost(host); err != nil {
+		ips, err := resolveSSRFHost(ctx, host)
+		if err != nil {
 			return nil, err
 		}
-		return dial(ctx, network, addr)
+		// Dial the already validated IP addresses instead of the hostname so
+		// that a second DNS lookup cannot return a different (internal) address.
+		var lastErr error
+		for _, ip := range ips {
+			conn, err := dial(ctx, network, net.JoinHostPort(ip.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+			if ctx.Err() != nil {
+				return nil, err
+			}
+		}
+		return nil, lastErr
 	}
 }
