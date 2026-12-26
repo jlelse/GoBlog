@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/stretchr/testify/assert"
@@ -307,6 +308,109 @@ func Test_blogStatsWordsPerPost(t *testing.T) {
 	assert.Equal(t, "2", sd.Total.Posts)
 	assert.Equal(t, "6", sd.Total.Words)
 	assert.Equal(t, "3", sd.Total.WordsPerPost)
+}
+
+func Test_blogStatsWordsPerPostRounding(t *testing.T) {
+	app := &goBlog{
+		cfg: createDefaultTestConfig(t),
+	}
+	app.cfg.Blogs = map[string]*configBlog{
+		"en": {
+			Lang: "en",
+			BlogStats: &configBlogStats{
+				Enabled: true,
+			},
+			Sections: map[string]*configSection{
+				"test": {},
+			},
+		},
+	}
+	app.cfg.DefaultBlog = "en"
+	_ = app.initConfig(false)
+
+	for _, content := range []string{"one two three", "four five"} {
+		err := app.createPost(&post{
+			Content:    content,
+			Blog:       "en",
+			Section:    "test",
+			Published:  "2023-06-01",
+			Status:     statusPublished,
+			Visibility: visibilityPublic,
+		})
+		require.NoError(t, err)
+	}
+
+	sd, err := app.db.getBlogStats("en")
+	require.NoError(t, err)
+
+	// Month rows used float avg rounding, year/total rows used integer division.
+	assert.Equal(t, "2", sd.Total.WordsPerPost)
+	require.Len(t, sd.Years, 1)
+	assert.Equal(t, "2", sd.Years[0].WordsPerPost)
+	require.Len(t, sd.Months["2023"], 1)
+	assert.Equal(t, "3", sd.Months["2023"][0].WordsPerPost)
+}
+
+func Test_blogStatsTimezoneBoundary(t *testing.T) {
+	oldLocal := time.Local
+	time.Local = time.FixedZone("UTC+2", 2*60*60)
+	t.Cleanup(func() { time.Local = oldLocal })
+
+	app := &goBlog{
+		cfg: createDefaultTestConfig(t),
+	}
+	app.cfg.Blogs = map[string]*configBlog{
+		"en": {
+			Lang: "en",
+			BlogStats: &configBlogStats{
+				Enabled: true,
+			},
+			Sections: map[string]*configSection{
+				"test": {},
+			},
+		},
+	}
+	app.cfg.DefaultBlog = "en"
+	_ = app.initConfig(false)
+
+	for _, published := range []string{
+		"2020-12-31T21:59:59Z", // 2020-12-31 23:59:59 local
+		"2020-12-31T22:00:00Z", // 2021-01-01 00:00:00 local
+		"2021-01-31T22:00:00Z", // 2021-02-01 00:00:00 local
+	} {
+		err := app.createPost(&post{
+			Content:    "Timezone boundary test",
+			Blog:       "en",
+			Section:    "test",
+			Published:  published,
+			Status:     statusPublished,
+			Visibility: visibilityPublic,
+		})
+		require.NoError(t, err)
+	}
+
+	sd, err := app.db.getBlogStats("en")
+	require.NoError(t, err)
+	require.Len(t, sd.Years, 2)
+	assert.Equal(t, "2021", sd.Years[0].Name)
+	assert.Equal(t, "2", sd.Years[0].Posts)
+	assert.Equal(t, "2020", sd.Years[1].Name)
+	assert.Equal(t, "1", sd.Years[1].Posts)
+	require.Len(t, sd.Months["2021"], 2)
+	assert.Equal(t, "02", sd.Months["2021"][0].Name)
+	assert.Equal(t, "01", sd.Months["2021"][1].Name)
+
+	// Changing the local timezone at runtime must change the local buckets.
+	time.Local = time.UTC
+	sd, err = app.db.getBlogStats("en")
+	require.NoError(t, err)
+	require.Len(t, sd.Years, 2)
+	assert.Equal(t, "2021", sd.Years[0].Name)
+	assert.Equal(t, "1", sd.Years[0].Posts)
+	assert.Equal(t, "2020", sd.Years[1].Name)
+	assert.Equal(t, "2", sd.Years[1].Posts)
+	require.Len(t, sd.Months["2021"], 1)
+	assert.Equal(t, "01", sd.Months["2021"][0].Name)
 }
 
 func createBlogStatsTestApp(b *testing.B, numPosts int) *goBlog {
