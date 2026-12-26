@@ -60,3 +60,15 @@ func TestPutMultiple(t *testing.T) {
 	// Return buffers to the pool again
 	Put(reusedBuf1, reusedBuf2)
 }
+
+func TestString(t *testing.T) {
+	buf := Get()
+	if got := String(buf); got != "" {
+		t.Fatalf("Expected empty string, got %q", got)
+	}
+	buf.WriteString("test data")
+	if got := String(buf); got != "test data" {
+		t.Fatalf("Expected %q, got %q", "test data", got)
+	}
+	Put(buf)
+}

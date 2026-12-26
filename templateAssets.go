@@ -250,7 +250,7 @@ func (a *goBlog) initChromaCSS() error {
 	// Generate and minify CSS
 	buf := bufferpool.Get()
 	defer bufferpool.Put(buf)
-	if err := chromahtml.New(chromahtml.ClassPrefix("c-")).WriteCSS(buf, chromaStyle); err != nil {
+	if err := chromahtml.New(chromahtml.ClassPrefix(chromaClassPrefix)).WriteCSS(buf, chromaStyle); err != nil {
 		return err
 	}
 	return a.compileAsset(chromaPath, buf)

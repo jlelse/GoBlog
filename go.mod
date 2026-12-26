@@ -59,7 +59,6 @@ require (
 	github.com/vcraescu/go-paginator/v2 v2.0.0
 	github.com/wneessen/go-mail v0.8.2
 	github.com/yuin/goldmark-emoji/v2 v2.0.3
-	github.com/yuin/goldmark-highlighting/v3 v3.1.2
 	github.com/yuin/goldmark/v2 v2.2.1
 	go.hacdias.com/indielib v0.6.1
 	go.yaml.in/yaml/v4 v4.0.0

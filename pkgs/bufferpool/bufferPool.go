@@ -4,6 +4,7 @@ package bufferpool
 import (
 	"bytes"
 	"sync"
+	"unsafe"
 )
 
 var bufferPool = sync.Pool{
@@ -23,4 +24,13 @@ func Put(bufs ...*bytes.Buffer) {
 		buf.Reset()
 		bufferPool.Put(buf)
 	}
+}
+
+// String returns the buffer content as a string without copying it.
+// The string is only valid until the buffer is modified or returned to the pool.
+func String(buf *bytes.Buffer) string {
+	if buf.Len() == 0 {
+		return ""
+	}
+	return unsafe.String(unsafe.SliceData(buf.Bytes()), buf.Len())
 }

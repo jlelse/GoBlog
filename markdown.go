@@ -7,9 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	chromahtml "github.com/alecthomas/chroma/v3/formatters/html"
 	emoji "github.com/yuin/goldmark-emoji/v2"
-	highlighting "github.com/yuin/goldmark-highlighting/v3"
 	"github.com/yuin/goldmark/v2/ast"
 	"github.com/yuin/goldmark/v2/extension"
 	"github.com/yuin/goldmark/v2/parser"
@@ -19,6 +17,7 @@ import (
 	"github.com/yuin/goldmark/v2/util"
 	"go.goblog.app/app/pkgs/bufferpool"
 	"go.goblog.app/app/pkgs/builderpool"
+	"go.goblog.app/app/pkgs/highlighting"
 	"go.goblog.app/app/pkgs/htmlbuilder"
 	"go.goblog.app/app/pkgs/mark"
 )
@@ -59,15 +58,17 @@ func stateFromContext(rc renderer.Context) renderState {
 func (a *goBlog) initMarkdown() {
 	a.initMarkdownOnce.Do(func() {
 		a.mdParser = parser.New(a.defaultMarkdownParserOptions()...)
-		a.mdRenderer = html.New(a.defaultMarkdownRendererOptions(
+		// One highlighter is shared by all markdown renderers.
+		highlighter := highlighting.New(chromaClassPrefix)
+		a.mdRenderer = html.New(a.markdownRendererOptions(highlighter,
 			html.WithUnsafe(),
 			html.WithExtensions(customRenderer{}),
 		)...)
-		a.textRenderer = html.New(a.defaultTextMarkdownRendererOptions(
+		a.textRenderer = html.New(a.markdownRendererOptions(nil,
 			html.WithUnsafe(),
 			html.WithExtensions(customRenderer{}),
 		)...)
-		a.announcementRenderer = html.New(a.defaultMarkdownRendererOptions(
+		a.announcementRenderer = html.New(a.markdownRendererOptions(highlighter,
 			html.WithNodeRenderer(ast.KindImage, html.NodeRendererFunc(skipImage)),
 		)...)
 		a.titleMdParser = parser.New(
@@ -106,15 +107,10 @@ func (a *goBlog) defaultMarkdownParserOptions() []parser.Option {
 // chromaStyleName is the chroma style used for syntax highlighting.
 const chromaStyleName = "monokai"
 
-func (a *goBlog) defaultMarkdownRendererOptions(additional ...html.Option) []html.Option {
-	return a.markdownRendererOptions(true, additional...)
-}
+// chromaClassPrefix is the CSS class prefix used for syntax highlighting.
+const chromaClassPrefix = "c-"
 
-func (a *goBlog) defaultTextMarkdownRendererOptions(additional ...html.Option) []html.Option {
-	return a.markdownRendererOptions(false, additional...)
-}
-
-func (a *goBlog) markdownRendererOptions(withHighlighting bool, additional ...html.Option) []html.Option {
+func (a *goBlog) markdownRendererOptions(highlighter *highlighting.Highlighter, additional ...html.Option) []html.Option {
 	exts := []html.Extension{
 		extension.NewTableHTMLRenderer(),
 		extension.NewStrikethroughHTMLRenderer(),
@@ -122,14 +118,8 @@ func (a *goBlog) markdownRendererOptions(withHighlighting bool, additional ...ht
 		mark.NewHTMLRenderer(),
 		emoji.NewHTMLRenderer(),
 	}
-	if withHighlighting {
-		exts = append(exts, highlighting.NewHTMLRenderer(
-			highlighting.WithStyle(chromaStyleName),
-			highlighting.WithFormatterOptions(
-				chromahtml.WithClasses(true),
-				chromahtml.ClassPrefix("c-"),
-			),
-		))
+	if highlighter != nil {
+		exts = append(exts, highlighter)
 	}
 	opts := make([]html.Option, 0, 1+len(additional))
 	opts = append(opts, html.WithExtensions(exts...))
