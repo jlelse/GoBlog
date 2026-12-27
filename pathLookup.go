@@ -28,6 +28,8 @@ type pathLookup[V interface{ cacheSize() int }] struct {
 	query      func(context.Context, string) (V, error)
 }
 
+// newPathLookup creates a lookup with a fixed number of slots. If generation is
+// nil, cached values never change and are only expired by the TTL or invalidate.
 func newPathLookup[V interface{ cacheSize() int }](slots int, ttl time.Duration, generation *atomic.Uint64, query func(context.Context, string) (V, error)) *pathLookup[V] {
 	c := &pathLookup[V]{
 		entries: make([]atomic.Pointer[cachedPath[V]], slots), seed: maphash.MakeSeed(),
@@ -45,6 +47,15 @@ func (c *pathLookup[V]) invalidate(path string) {
 	slot.Store(&cachedPath[V]{})
 }
 
+// currentGeneration returns the invalidation generation, or 0 when the cached
+// values don't change and are only expired by the TTL or invalidate.
+func (c *pathLookup[V]) currentGeneration() uint64 {
+	if c.generation == nil {
+		return 0
+	}
+	return c.generation.Load()
+}
+
 func (c *pathLookup[V]) lookup(ctx context.Context, path string) (V, error) {
 	return c.load(ctx, path, nil)
 }
@@ -56,7 +67,7 @@ func (c *pathLookup[V]) load(ctx context.Context, path string, update func() (V,
 	hash := maphash.String(c.seed, path)
 	slot := &c.entries[hash%uint64(len(c.entries))]
 	if update == nil {
-		if hit := slot.Load(); hit.matches(path, c.generation.Load()) {
+		if hit := slot.Load(); hit.matches(path, c.currentGeneration()) {
 			return hit.value, nil
 		}
 	}
@@ -68,7 +79,7 @@ func (c *pathLookup[V]) load(ctx context.Context, path string, update func() (V,
 		var zero V
 		return zero, ctx.Err()
 	}
-	generation := c.generation.Load()
+	generation := c.currentGeneration()
 	prior := slot.Load()
 	var value V
 	var wrote bool

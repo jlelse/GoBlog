@@ -168,6 +168,28 @@ func TestPathLookupUpdateDuringInvalidation(t *testing.T) {
 	}
 }
 
+func TestPathLookupWithoutGeneration(t *testing.T) {
+	var queries atomic.Int64
+	lookup := newPathLookup(8, time.Minute, nil, func(context.Context, string) (testLookupValue, error) {
+		queries.Add(1)
+		return "value", nil
+	})
+
+	got, err := lookup.lookup(t.Context(), "/a")
+	require.NoError(t, err)
+	assert.Equal(t, testLookupValue("value"), got)
+
+	// Without a generation, the cached value stays until it expires or is invalidated
+	_, err = lookup.lookup(t.Context(), "/a")
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, queries.Load())
+
+	lookup.invalidate("/a")
+	_, err = lookup.lookup(t.Context(), "/a")
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, queries.Load())
+}
+
 func TestPathLookupErrorNotCached(t *testing.T) {
 	var generation atomic.Uint64
 	var queries atomic.Int64

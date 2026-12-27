@@ -25,10 +25,11 @@ type database struct {
 	writeDb, readDb, dumpDb *sql.DB
 	routeGeneration         atomic.Uint64
 	// Other things
-	pc    singleflightx.Group[string, []byte] // persistant cache
-	pcm   sync.RWMutex                        // post creation
-	sp    singleflightx.Group[string, string] // short path creation
-	debug bool
+	pc         singleflightx.Group[string, []byte] // persistant cache
+	pcm        sync.RWMutex                        // post creation
+	sp         singleflightx.Group[string, string] // short path creation
+	shortPaths *pathLookup[shortPath]              // short path lookup cache, mappings are immutable
+	debug      bool
 }
 
 func (a *goBlog) initDatabase(logging bool) error {
@@ -164,13 +165,17 @@ func (a *goBlog) openDatabase(file string, logging, dump bool) (*database, error
 		}
 	}
 	// Create custom database struct
-	return &database{
+	db := &database{
 		a:       a,
 		writeDb: writeDb,
 		readDb:  readDb,
 		dumpDb:  dumpDb,
 		debug:   a.cfg.Db != nil && a.cfg.Db.Debug,
-	}, nil
+	}
+	// Short paths never change once created, so the cache is not invalidated by
+	// generation bumps; invalidate the path explicitly if a delete path is added.
+	db.shortPaths = newPathLookup(4096, time.Hour, nil, db.queryShortPath)
+	return db, nil
 }
 
 // readPoolLimit bounds read connections: enough to serve a burst on small
