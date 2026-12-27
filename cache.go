@@ -321,7 +321,7 @@ func cdnCacheableType(contentType string) string {
 		return cdnCacheableFeed
 	case contenttype.JSON, "application/jrd+json":
 		return cdnCacheableJSON
-	case contenttype.XML, "application/opensearchdescription+xml", "application/xrd+xml":
+	case contenttype.XML, "application/xml", "application/opensearchdescription+xml", "application/xrd+xml":
 		return cdnCacheableXML
 	case contenttype.Text:
 		return cdnCacheableText

@@ -98,11 +98,6 @@ func resolveSSRFHost(ctx context.Context, host string) ([]netip.Addr, error) {
 	return resolved, nil
 }
 
-func checkSSRFHost(host string) error {
-	_, err := resolveSSRFHost(context.Background(), host)
-	return err
-}
-
 func newSSRFGuardDialContext(dial func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)

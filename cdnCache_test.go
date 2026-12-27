@@ -25,6 +25,7 @@ func Test_cdnCacheableType(t *testing.T) {
 		{name: "json", contentType: contenttype.JSON, want: cdnCacheableJSON},
 		{name: "jrd json", contentType: "application/jrd+json" + contenttype.CharsetUtf8Suffix, want: cdnCacheableJSON},
 		{name: "xml", contentType: contenttype.XMLUTF8, want: cdnCacheableXML},
+		{name: "application xml", contentType: "application/xml", want: cdnCacheableXML},
 		{name: "opensearch", contentType: "application/opensearchdescription+xml" + contenttype.CharsetUtf8Suffix, want: cdnCacheableXML},
 		{name: "xrd", contentType: "application/xrd+xml" + contenttype.CharsetUtf8Suffix, want: cdnCacheableXML},
 		{name: "text", contentType: contenttype.TextUTF8, want: cdnCacheableText},

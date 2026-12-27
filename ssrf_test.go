@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func Test_checkSSRFHost(t *testing.T) {
+func Test_resolveSSRFHostBlocksUnsafeHosts(t *testing.T) {
 	tests := []struct {
 		host    string
 		blocked bool
@@ -42,7 +42,7 @@ func Test_checkSSRFHost(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.host, func(t *testing.T) {
-			err := checkSSRFHost(tt.host)
+			_, err := resolveSSRFHost(context.Background(), tt.host)
 			if tt.blocked {
 				require.Error(t, err)
 			} else {
@@ -153,7 +153,7 @@ func Test_webmentionSSRFProtection(t *testing.T) {
 	// Set up the real webmention pipeline: SSRF-guarded client + async queue worker
 	app.initWebmention()
 
-	// Use a guarded client with the real checkSSRFHost decision, but route allowed
+	// Use a guarded client with the real resolveSSRFHost decision, but route allowed
 	// connections to the local externalSource server so the test stays hermetic.
 	base := newHTTPTransportBase()
 	base.DialContext = newSSRFGuardDialContext(func(ctx context.Context, network, _ string) (net.Conn, error) {
