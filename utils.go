@@ -100,6 +100,10 @@ func randomString(n int, allowedChars ...rune) string {
 }
 
 func isAbsoluteURL(s string) bool {
+	// Fast path: absolute URLs always contain a scheme separator.
+	if strings.IndexByte(s, ':') < 0 {
+		return false
+	}
 	if u, err := url.Parse(s); err != nil || !u.IsAbs() {
 		return false
 	}
@@ -528,20 +532,20 @@ func (t *writeTracker) Unwrap() http.ResponseWriter {
 	return t.ResponseWriter
 }
 
-// respondWithMinified streams the output of write to w, minified according to
-// the given media type. Generation and minification are pipelined through an
-// io.Pipe. If an error occurs before anything was sent to the client, an error
-// response is served instead.
+// respondWithMinified writes the minified output of write to w. The output is
+// generated into a pooled buffer first so the minifier can read it in place
+// and errors can still be served as an error response.
 func (a *goBlog) respondWithMinified(w http.ResponseWriter, r *http.Request, minifyType, responseContentType string, write func(io.Writer) error) {
-	pr, pw := io.Pipe()
-	go func() {
-		_ = pw.CloseWithError(write(pw))
-	}()
+	buf := bufferpool.Get()
+	defer bufferpool.Put(buf)
+	if err := write(buf); err != nil {
+		a.error("Failed to generate response body", "err", err)
+		a.serveError(w, r, "Failed to generate response body", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set(contentType, responseContentType)
 	tw := &writeTracker{ResponseWriter: w}
-	err := minify.Get().Minify(minifyType, tw, pr)
-	// Closing the reader unblocks the writer goroutine
-	_ = pr.CloseWithError(err)
+	err := minify.Get().Minify(minifyType, tw, buf)
 	if err == nil {
 		return
 	}

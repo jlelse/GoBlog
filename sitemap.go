@@ -6,9 +6,12 @@ import (
 	"encoding/xml"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/snabb/sitemap"
+	"go.goblog.app/app/pkgs/builderpool"
 )
 
 const (
@@ -97,21 +100,30 @@ func (a *goBlog) serveSitemapBlogArchives(w http.ResponseWriter, r *http.Request
 	sm := sitemap.New()
 	// Add archives to sitemap
 	b, bc := a.getBlog(r)
+	sectionLastMods, blogLastMod, err := a.sitemapArchiveLastMods(b)
+	if err != nil {
+		a.error("Sitemap: Failed to load archive lastmod values", "err", err)
+	}
 	// Sections
 	for _, section := range bc.Sections {
 		if section.Name != "" {
-			sectionLastMod := a.sitemapLastMod(&postsRequestConfig{
-				blogs:    []string{b},
-				sections: []string{section.Name},
-			})
 			sm.Add(&sitemap.URL{
 				Loc:     a.getFullAddress(bc.getRelativePath(section.Name)),
-				LastMod: sectionLastMod,
+				LastMod: sectionLastMods[section.Name],
 			})
 		}
 	}
 	// Taxonomies
-	blogLastMod := a.sitemapLastMod(&postsRequestConfig{blogs: []string{b}})
+	var taxonomyNames []string
+	for _, taxonomy := range bc.Taxonomies {
+		if taxonomy.Name != "" {
+			taxonomyNames = append(taxonomyNames, taxonomy.Name)
+		}
+	}
+	taxonomyValues, err := a.sitemapTaxonomyValues(b, taxonomyNames)
+	if err != nil {
+		a.error("Sitemap: Failed to load taxonomy values", "err", err)
+	}
 	for _, taxonomy := range bc.Taxonomies {
 		if taxonomy.Name != "" {
 			// Taxonomy
@@ -121,37 +133,110 @@ func (a *goBlog) serveSitemapBlogArchives(w http.ResponseWriter, r *http.Request
 				LastMod: blogLastMod,
 			})
 			// Values
-			if err := a.addSitemapTaxonomyValues(sm, b, taxonomy.Name, taxPath); err != nil {
-				a.error("Sitemap: Failed to load taxonomy values", "err", err)
-			}
+			a.addSitemapTaxonomyValues(sm, taxPath, taxonomyValues[taxonomy.Name])
 		}
 	}
 	// Write sitemap
 	a.writeSitemapXML(w, r, sm)
 }
 
-func (a *goBlog) addSitemapTaxonomyValues(sm *sitemap.Sitemap, blog, taxonomy, taxPath string) error {
-	// Keep distinct spellings in the sitemap, but match archive dates case-insensitively.
-	rows, err := a.db.queryPublicTaxonomy(blog, taxonomy, `
-		select distinct value, max(coalesce(nullif(updated, ''), published)) over (partition by lowerx(value))
-		from taxonomy_posts join posts using (path) order by value`)
+// sitemapArchiveLastMods returns the lastmod per section and for the whole blog
+// in a single query instead of one query per section.
+func (a *goBlog) sitemapArchiveLastMods(blog string) (map[string]*time.Time, *time.Time, error) {
+	rows, err := a.db.Query(`
+		select coalesce(section, ''), max(coalesce(nullif(updated, ''), published))
+		from posts
+		where blog = @blog and status = @status and visibility = @visibility
+		group by coalesce(section, '')`,
+		sql.Named("blog", blog), sql.Named("status", statusPublished), sql.Named("visibility", visibilityPublic))
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	defer rows.Close()
+	sectionLastMods := make(map[string]*time.Time)
+	var blogLastMod string
 	for rows.Next() {
-		var value string
-		var lm sql.NullString
-		if err := rows.Scan(&value, &lm); err != nil {
-			return err
+		var section string
+		var lastMod sql.NullString
+		if err := rows.Scan(&section, &lastMod); err != nil {
+			return nil, nil, err
 		}
-		item := &sitemap.URL{Loc: a.getFullAddress(taxPath + "/" + urlize(value))}
-		if lastMod := toLocalTime(lm.String); !lastMod.IsZero() {
-			item.LastMod = &lastMod
+		if lastMod.String > blogLastMod {
+			blogLastMod = lastMod.String
 		}
-		sm.Add(item)
+		if section != "" {
+			if lm := parseSitemapLastMod(lastMod.String); lm != nil {
+				sectionLastMods[section] = lm
+			}
+		}
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	return sectionLastMods, parseSitemapLastMod(blogLastMod), nil
+}
+
+type sitemapTaxonomyEntry struct {
+	value   string
+	lastMod string
+}
+
+// sitemapTaxonomyValues loads the values and lastmod dates of all taxonomies in
+// one query. Window functions and lowerx() callbacks are avoided by grouping
+// case-insensitively in Go.
+func (a *goBlog) sitemapTaxonomyValues(blog string, taxonomies []string) (map[string][]sitemapTaxonomyEntry, error) {
+	if len(taxonomies) == 0 {
+		return nil, nil
+	}
+	query := builderpool.Get()
+	defer builderpool.Put(query)
+	query.WriteString(`select pp.parameter, pp.value, coalesce(max(coalesce(nullif(p.updated, ''), p.published)), '')
+		from posts p join post_parameters pp on pp.path = p.path
+		where p.blog = @blog and p.status = @status and p.visibility = @visibility
+		and pp.parameter in (`)
+	args := make([]any, 0, len(taxonomies)+3)
+	args = append(args, sql.Named("blog", blog), sql.Named("status", statusPublished), sql.Named("visibility", visibilityPublic))
+	for i, taxonomy := range taxonomies {
+		if i > 0 {
+			query.WriteString(", ")
+		}
+		name := "taxonomy" + strconv.Itoa(i)
+		query.WriteString("@")
+		query.WriteString(name)
+		args = append(args, sql.Named(name, taxonomy))
+	}
+	query.WriteString(`) and pp.value != '' group by pp.parameter, pp.value order by pp.parameter, pp.value`)
+	rows, err := a.db.Query(query.String(), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	values := make(map[string][]sitemapTaxonomyEntry)
+	var taxonomy, value, lastMod string
+	for rows.Next() {
+		if err := rows.Scan(&taxonomy, &value, &lastMod); err != nil {
+			return nil, err
+		}
+		values[taxonomy] = append(values[taxonomy], sitemapTaxonomyEntry{value: value, lastMod: lastMod})
+	}
+	return values, rows.Err()
+}
+
+func (a *goBlog) addSitemapTaxonomyValues(sm *sitemap.Sitemap, taxPath string, values []sitemapTaxonomyEntry) {
+	// Keep distinct spellings in the sitemap, but match archive dates case-insensitively.
+	lastModByLower := make(map[string]string, len(values))
+	for _, entry := range values {
+		lower := strings.ToLower(entry.value)
+		if entry.lastMod > lastModByLower[lower] {
+			lastModByLower[lower] = entry.lastMod
+		}
+	}
+	for _, entry := range values {
+		sm.Add(&sitemap.URL{
+			Loc:     a.getFullAddress(taxPath + "/" + urlize(entry.value)),
+			LastMod: parseSitemapLastMod(lastModByLower[strings.ToLower(entry.value)]),
+		})
+	}
 }
 
 // Serve sitemap with all the blog's posts
@@ -168,12 +253,10 @@ func (a *goBlog) serveSitemapBlogPosts(w http.ResponseWriter, r *http.Request) {
 	})
 	// Add posts to sitemap
 	for _, p := range posts {
-		item := &sitemap.URL{Loc: a.fullPostURL(p)}
-		lastMod := toLocalTime(cmp.Or(p.Updated, p.Published))
-		if !lastMod.IsZero() {
-			item.LastMod = &lastMod
-		}
-		sm.Add(item)
+		sm.Add(&sitemap.URL{
+			Loc:     a.fullPostURL(p),
+			LastMod: parseSitemapLastMod(cmp.Or(p.Updated, p.Published)),
+		})
 	}
 	// Write sitemap
 	a.writeSitemapXML(w, r, sm)
@@ -191,6 +274,13 @@ func (a *goBlog) writeSitemapXML(w http.ResponseWriter, r *http.Request, sm any)
 	})
 }
 
+func parseSitemapLastMod(date string) *time.Time {
+	if lastMod := toLocalTime(date); !lastMod.IsZero() {
+		return &lastMod
+	}
+	return nil
+}
+
 func (a *goBlog) sitemapLastMod(config *postsRequestConfig) *time.Time {
 	// Limit to published posts with public visibility, since those are the only ones that would be included in the sitemap
 	config.status = []postStatus{statusPublished}
@@ -205,11 +295,8 @@ func (a *goBlog) sitemapLastMod(config *postsRequestConfig) *time.Time {
 		return nil
 	}
 	var lmStr sql.NullString
-	if err := row.Scan(&lmStr); err != nil || !lmStr.Valid {
+	if err := row.Scan(&lmStr); err != nil {
 		return nil
 	}
-	if lm := toLocalTime(lmStr.String); !lm.IsZero() {
-		return &lm
-	}
-	return nil
+	return parseSitemapLastMod(lmStr.String)
 }

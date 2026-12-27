@@ -346,6 +346,67 @@ func Test_sitemapArchivesLastMod(t *testing.T) {
 	}
 }
 
+func Test_sitemapArchivesMultipleSectionsAndTaxonomies(t *testing.T) {
+	app := &goBlog{
+		cfg: createDefaultTestConfig(t),
+	}
+	require.NoError(t, app.initConfig(false))
+	bc := app.cfg.Blogs[app.cfg.DefaultBlog]
+	bc.Sections["notes"] = &configSection{Name: "notes", Title: "Notes"}
+	bc.Taxonomies = append(bc.Taxonomies, &configTaxonomy{Name: "series", Title: "Series"})
+	app.d = app.buildRouter()
+
+	for _, p := range []*post{
+		{Path: "/a", Section: "posts", Status: statusPublished, Visibility: visibilityPublic, Published: "2020-10-15T10:00:00Z", Parameters: map[string][]string{"tags": {"Test", "Other"}, "series": {"S1"}}},
+		{Path: "/b", Section: "notes", Status: statusPublished, Visibility: visibilityPublic, Published: "2021-01-02T03:04:05Z", Updated: "2022-06-07T08:09:10Z", Parameters: map[string][]string{"tags": {"test"}, "series": {"S2"}}},
+		{Path: "/c", Section: "posts", Status: statusDraft, Visibility: visibilityPublic, Published: "2024-01-01T10:00:00Z", Parameters: map[string][]string{"tags": {"Hidden"}}},
+	} {
+		require.NoError(t, app.createPost(p))
+	}
+
+	client := newHandlerClient(app.d)
+	var resString string
+	err := requests.
+		URL("http://localhost:8080/sitemap-blog-archives.xml").
+		CheckStatus(http.StatusOK).
+		ToString(&resString).
+		Client(client).Fetch(context.Background())
+	require.NoError(t, err)
+
+	type sitemapURL struct {
+		Loc     string `xml:"loc"`
+		LastMod string `xml:"lastmod"`
+	}
+	type urlSet struct {
+		URLs []sitemapURL `xml:"url"`
+	}
+	var parsed urlSet
+	require.NoError(t, xml.Unmarshal([]byte(resString), &parsed))
+	urlsByLoc := map[string]string{}
+	for _, u := range parsed.URLs {
+		urlsByLoc[u.Loc] = u.LastMod
+	}
+
+	expected := map[string]string{
+		"http://localhost:8080/posts":      "2020-10-15T10:00:00Z",
+		"http://localhost:8080/notes":      "2022-06-07T08:09:10Z",
+		"http://localhost:8080/tags":       "2022-06-07T08:09:10Z",
+		"http://localhost:8080/tags/test":  "2022-06-07T08:09:10Z",
+		"http://localhost:8080/tags/other": "2020-10-15T10:00:00Z",
+		"http://localhost:8080/series":     "2022-06-07T08:09:10Z",
+		"http://localhost:8080/series/s1":  "2020-10-15T10:00:00Z",
+		"http://localhost:8080/series/s2":  "2022-06-07T08:09:10Z",
+	}
+	for loc, want := range expected {
+		got, ok := urlsByLoc[loc]
+		require.True(t, ok, "missing url entry: %s", loc)
+		parsedTime, err := time.Parse(time.RFC3339, got)
+		require.NoError(t, err, loc)
+		assert.True(t, parsedTime.Equal(toLocalTime(want)), "%s: expected %s, got %s", loc, want, got)
+	}
+	assert.NotContains(t, urlsByLoc, "http://localhost:8080/tags/hidden")
+}
+
 func BenchmarkArchiveSitemap(b *testing.B) {
 	app := &goBlog{cfg: createDefaultTestConfig(b)}
 	require.NoError(b, app.initConfig(false))
