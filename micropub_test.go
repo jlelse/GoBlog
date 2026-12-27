@@ -78,7 +78,7 @@ func Test_micropubQuery(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "http://localhost:8080/micropub?q="+tc.query, nil)
 		rec := httptest.NewRecorder()
 
-		app.getMicropubImplementation().getHandler().ServeHTTP(rec, req)
+		addAllOAuthScopes(app.getMicropubImplementation().getHandler()).ServeHTTP(rec, req)
 		rec.Flush()
 
 		assert.Equal(t, tc.wantStatus, rec.Code)

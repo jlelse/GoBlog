@@ -57,6 +57,7 @@ func Test_addAllOAuthScopes(t *testing.T) {
 		assert.Contains(t, scope, "delete")
 		assert.Contains(t, scope, "undelete")
 		assert.Contains(t, scope, "media")
+		assert.Contains(t, scope, "read")
 		checked = true
 	})).ServeHTTP(rec, req)
 	assert.True(t, checked)

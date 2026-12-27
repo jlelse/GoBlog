@@ -46,14 +46,14 @@ type micropubImplementation struct {
 
 func (s *micropubImplementation) getHandler() http.Handler {
 	if s.h == nil {
-		s.h = micropub.NewHandler(
+		s.h = s.requireReadScopeForSource(micropub.NewHandler(
 			s,
 			micropub.WithMediaEndpoint(s.a.getFullAddress(micropubPath+micropubMediaSubPath)),
 			micropub.WithGetCategories(s.getCategories),
 			micropub.WithGetChannels(s.getChannels),
 			micropub.WithGetVisibility(s.getVisibility),
 			micropub.WithGetPostStatuses(s.getPostStatuses),
-		)
+		))
 	}
 	return s.h
 }
@@ -104,8 +104,24 @@ func (s *micropubImplementation) getMediaHandler() http.Handler {
 	return s.mh
 }
 
+// HasScope reports whether the request's token grants the given scope. Scopes
+// are compared as whole space-separated tokens, never as substrings.
 func (s *micropubImplementation) HasScope(r *http.Request, scope string) bool {
-	return strings.Contains(r.Context().Value(oauthScope).(string), scope)
+	granted, _ := r.Context().Value(oauthScope).(string)
+	return oauthScopeStringGrants(granted, scope)
+}
+
+// requireReadScopeForSource enforces the "read" scope for Micropub source
+// queries. The Micropub library only checks scopes for POST requests, so
+// without this wrapper any valid token could read non-public posts.
+func (s *micropubImplementation) requireReadScopeForSource(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Query().Get("q") == "source" && !s.HasScope(r, "read") {
+			s.a.serveOAuthError(w, r, "insufficient_scope", "Insufficient scope.", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *micropubImplementation) Source(urlStr string) (map[string]any, error) {

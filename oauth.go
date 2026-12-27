@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"go.goblog.app/app/pkgs/contenttype"
 	"uuid"
 )
 
@@ -489,6 +490,7 @@ func (a *goBlog) oauthVerifyCredentials(w http.ResponseWriter, r *http.Request) 
 }
 
 func (a *goBlog) serveOAuthError(w http.ResponseWriter, r *http.Request, erro, description string, status int) {
+	w.Header().Set(contentType, contenttype.JSONUTF8)
 	w.WriteHeader(status)
 	a.respondWithMinifiedJSON(w, r, map[string]any{
 		"error":             erro,
@@ -513,7 +515,7 @@ func (a *goBlog) checkOAuth(next http.Handler) http.Handler {
 
 func addAllOAuthScopes(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(rw, r.WithContext(context.WithValue(r.Context(), oauthScope, "create update delete undelete media")))
+		next.ServeHTTP(rw, r.WithContext(context.WithValue(r.Context(), oauthScope, "create update delete undelete media read")))
 	})
 }
 
@@ -559,14 +561,30 @@ func oauthRedirectURIOriginMatches(clientID, redirectURI string) error {
 // scope only grants itself (or sub-permissions that share its prefix).
 func oauthScopeGrants(granted []string, permission string) bool {
 	for _, s := range granted {
-		if s == permission {
-			return true
-		}
-		if root, _, found := strings.Cut(permission, ":"); found && s == root {
+		if oauthScopeMatches(s, permission) {
 			return true
 		}
 	}
 	return false
+}
+
+// oauthScopeStringGrants reports whether the space-separated granted scopes
+// authorize the requested permission, without allocating a slice.
+func oauthScopeStringGrants(granted, permission string) bool {
+	for s := range strings.FieldsSeq(granted) {
+		if oauthScopeMatches(s, permission) {
+			return true
+		}
+	}
+	return false
+}
+
+func oauthScopeMatches(granted, permission string) bool {
+	if granted == permission {
+		return true
+	}
+	root, _, found := strings.Cut(permission, ":")
+	return found && granted == root
 }
 
 func splitFields(s string) []string {
