@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"time"
@@ -14,6 +15,18 @@ func newHTTPClient() *http.Client {
 		Timeout:   time.Minute,
 		Transport: newHTTPTransport(),
 	}
+}
+
+// noRedirectHTTPClient returns a copy of base that does not follow redirects.
+func noRedirectHTTPClient(base *http.Client) *http.Client {
+	if base == nil {
+		return nil
+	}
+	client := *base
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return errors.New("redirects are not allowed")
+	}
+	return &client
 }
 
 func newHTTPTransport() http.RoundTripper {

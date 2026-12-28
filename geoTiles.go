@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"io"
 	"io/fs"
 	"mime"
@@ -24,18 +23,40 @@ func copyHeaders(dst, src http.Header, headers ...string) {
 	}
 }
 
+func isRasterTileMediaType(mediaType string) bool {
+	switch mediaType {
+	case contenttype.PNG, contenttype.JPEG, contenttype.AVIF, "image/webp", "image/gif":
+		return true
+	}
+	return false
+}
+
+// tileProxyRoutePattern restricts the raster tile proxy path parameters to a
+// simple subdomain label and numeric tile coordinates.
+const tileProxyRoutePattern = "/tiles/{s:[a-zA-Z0-9]([a-zA-Z0-9-]{0,30}[a-zA-Z0-9])?}/{z:[0-9]{1,10}}/{x:[0-9]{1,10}}/{y:[0-9]{1,10}}.png"
+
 func (a *goBlog) proxyTiles() http.HandlerFunc {
 	tileSource := "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
 	if c := a.cfg.MapTiles; c != nil && c.Source != "" {
 		tileSource = c.Source
 	}
+	// Do not follow redirects, as they could lead to unexpected destinations
+	client := noRedirectHTTPClient(a.httpClient)
 	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// The route pattern rejects unexpected characters, but chi matches
+		// empty segments for regexp params, so reject those here as well.
+		subdomain, z, x, y := chi.URLParam(r, "s"), chi.URLParam(r, "z"), chi.URLParam(r, "x"), chi.URLParam(r, "y")
+		if subdomain == "" || z == "" || x == "" || y == "" {
+			http.NotFound(w, r)
+			return
+		}
 		// Create a new request to proxy to the tile server
 		targetURL := strings.NewReplacer(
-			"{s}", chi.URLParam(r, "s"),
-			"{z}", chi.URLParam(r, "z"),
-			"{x}", chi.URLParam(r, "x"),
-			"{y}", chi.URLParam(r, "y"),
+			"{s}", subdomain,
+			"{z}", z,
+			"{x}", x,
+			"{y}", y,
 		).Replace(tileSource)
 		proxyRequest, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil) //nolint:gosec
 		if err != nil {
@@ -45,20 +66,46 @@ func (a *goBlog) proxyTiles() http.HandlerFunc {
 		// Copy request headers
 		copyHeaders(
 			proxyRequest.Header, r.Header,
-			"Accept-Encoding",
 			"Accept-Language",
 			"Accept",
 			cacheControl,
 			"If-Modified-Since",
 			"If-None-Match",
 		)
-		// Do the request
-		res, err := a.httpClient.Do(proxyRequest) //nolint:gosec
+		// Do not follow redirects, as they could lead to unexpected destinations
+		res, err := client.Do(proxyRequest) //nolint:gosec
 		if err != nil {
-			a.serveError(w, r, "", http.StatusInternalServerError)
+			http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
 			return
 		}
 		defer res.Body.Close()
+		if res.StatusCode == http.StatusNotModified {
+			// Revalidation response, has no body and no content type
+			copyHeaders(
+				w.Header(), res.Header,
+				"Accept-Ranges",
+				"Access-Control-Allow-Origin",
+				"Age",
+				cacheControl,
+				"Etag",
+				"Expires",
+			)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		// Do not relay upstream error bodies or non-image content
+		if status := res.StatusCode; status < 200 || status >= 300 {
+			if status < 400 || status > 599 {
+				status = http.StatusBadGateway
+			}
+			http.Error(w, http.StatusText(status), status)
+			return
+		}
+		mediaType, _, err := mime.ParseMediaType(res.Header.Get(contentType))
+		if err != nil || !isRasterTileMediaType(mediaType) {
+			http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
+			return
+		}
 		// Copy result headers
 		copyHeaders(
 			w.Header(), res.Header,
@@ -67,10 +114,10 @@ func (a *goBlog) proxyTiles() http.HandlerFunc {
 			"Age",
 			cacheControl,
 			"Content-Length",
-			contentType,
 			"Etag",
 			"Expires",
 		)
+		w.Header().Set(contentType, mediaType)
 		// Copy result
 		w.WriteHeader(res.StatusCode)
 		_, _ = io.Copy(w, res.Body)
@@ -83,6 +130,8 @@ func (a *goBlog) vectorMapEnabled() bool {
 
 func (a *goBlog) proxyVectorTiles() http.HandlerFunc {
 	const tileHost = "tiles.openfreemap.org"
+	// Do not follow redirects, as they could lead to unexpected destinations
+	client := noRedirectHTTPClient(a.httpClient)
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		resource := strings.TrimPrefix(r.URL.Path, "/-/maptiles/")
@@ -100,22 +149,7 @@ func (a *goBlog) proxyVectorTiles() http.HandlerFunc {
 			a.serveError(w, r, "", http.StatusInternalServerError)
 			return
 		}
-		client := *a.httpClient
-		checkRedirect := client.CheckRedirect
-		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-			u := req.URL
-			if u.Scheme != "https" || !strings.EqualFold(u.Hostname(), tileHost) ||
-				(u.Port() != "" && u.Port() != "443") || u.User != nil {
-				return errors.New("unexpected vector tile redirect destination")
-			}
-			if len(via) >= 10 {
-				return errors.New("too many vector tile redirects")
-			}
-			if checkRedirect != nil {
-				return checkRedirect(req, via)
-			}
-			return nil
-		}
+		// Do not follow redirects, as they could lead to unexpected destinations
 		response, err := client.Do(request) //nolint:gosec
 		if err != nil {
 			http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)

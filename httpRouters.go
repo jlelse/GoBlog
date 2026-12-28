@@ -149,7 +149,7 @@ func (a *goBlog) otherRoutesRouter(r chi.Router) {
 	r.Use(a.privateModeHandler)
 
 	// Map
-	r.With(noIndexHeader).Get("/tiles/{s}/{z}/{x}/{y}.png", a.proxyTiles())
+	r.With(noIndexHeader).Get(tileProxyRoutePattern, a.proxyTiles())
 	r.With(noIndexHeader).Get("/maptiles/*", a.proxyVectorTiles())
 	r.With(cacheLoggedIn, publicCache, a.CacheMiddleware, noIndexHeader).HandleFunc("/leaflet/*", a.serveFs(leafletFiles, "/-/"))
 	r.With(cacheLoggedIn, publicCache, a.CacheMiddleware, noIndexHeader).HandleFunc("/maplibre/*", a.serveFs(mapLibreFiles, "/-/"))

@@ -232,7 +232,7 @@ Interactive map showing posts with locations and GPX tracks. Enable per blog in 
 
 For privacy, map resources are proxied through GoBlog. OpenStreetMap raster tiles are used by default; set `mapTiles.vector: true` to use OpenFreeMap vector maps. This uses OpenFreeMap's attribution. Custom raster tile providers can be configured via `mapTiles` in YAML.
 
-The OpenFreeMap proxy accepts only JSON, PNG, and protobuf responses and follows redirects only within the OpenFreeMap HTTPS origin.
+The OpenFreeMap proxy accepts only JSON, PNG, and protobuf responses. Neither the vector nor the raster tile proxy follows redirects. The raster tile proxy accepts only numeric tile coordinates and simple subdomain labels and returns only raster images for successful tile responses.
 
 ## Blogroll
 
