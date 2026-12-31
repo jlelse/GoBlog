@@ -66,25 +66,42 @@ func (a *goBlog) ttsEnabled() bool {
 	return false
 }
 
+// ttsTextParts returns the title and body paragraphs of a post as texts to read
+func (a *goBlog) ttsTextParts(p *post) ([]string, error) {
+	parts := []string{}
+	// Add title if available
+	if title := a.renderMdTitle(p.Title()); title != "" {
+		parts = append(parts, title)
+	}
+	// Add body split into paragraphs because of 5000 character limit
+	htmlBuf := bufferpool.Get()
+	defer bufferpool.Put(htmlBuf)
+	a.postHTMLToWriter(htmlBuf, &postHTMLOptions{p: p})
+	postHTMLText, err := htmlText(htmlBuf)
+	if err != nil {
+		return nil, err
+	}
+	for part := range strings.SplitSeq(postHTMLText, "\n\n") {
+		if part = strings.TrimSpace(part); part != "" {
+			parts = append(parts, part)
+		}
+	}
+	return parts, nil
+}
+
 func (a *goBlog) createPostTTSAudio(p *post) error {
 	// Get required values
 	lang := cmp.Or(a.getBlogFromPost(p).Lang, "en")
 
 	// Create TTS text parts
-	parts := []string{}
-	// Add title if available
-	if title := p.Title(); title != "" {
-		parts = append(parts, a.renderMdTitle(title))
-	}
-	// Add body split into paragraphs because of 5000 character limit
-	htmlBuf := bufferpool.Get()
-	a.postHTMLToWriter(htmlBuf, &postHTMLOptions{p: p})
-	postHTMLText, err := htmlText(htmlBuf)
-	bufferpool.Put(htmlBuf)
+	parts, err := a.ttsTextParts(p)
 	if err != nil {
 		return err
 	}
-	parts = append(parts, strings.Split(postHTMLText, "\n\n")...)
+	if len(parts) == 0 {
+		// Nothing to read, for example a post that only contains a code block
+		return nil
+	}
 
 	// Create TTS audio for each part
 	partReaders := []io.Reader{}

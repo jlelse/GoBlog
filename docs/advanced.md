@@ -295,7 +295,7 @@ privateMode:
 
 ### Security Headers
 
-When `securityHeaders: true` (auto-enabled with HTTPS), GoBlog sets: `Strict-Transport-Security` (1 year), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and a Content Security Policy. The CSP includes `frame-ancestors 'none'` (blocks all framing). See [`configuration.md`](configuration.md#security-headers) for CSP domain configuration.
+When `securityHeaders: true` (auto-enabled when GoBlog handles HTTPS itself, but not with a reverse proxy), GoBlog sets: `Strict-Transport-Security` (1 year), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and a Content Security Policy. The CSP includes `frame-ancestors 'none'` (blocks all framing). See [`configuration.md`](configuration.md#security-headers) for CSP domain configuration.
 
 Cookies are set as `Secure` when security headers are enabled or the public address uses HTTPS. A 100 MB body size limit is enforced on all requests.
 

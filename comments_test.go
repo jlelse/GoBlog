@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.goblog.app/app/pkgs/contenttype"
+	"go.goblog.app/app/pkgs/htmlbuilder"
 )
 
 func Test_comments(t *testing.T) {
@@ -166,6 +168,64 @@ func Test_comments(t *testing.T) {
 
 }
 
+func Test_commentsMarkupIsEscaped(t *testing.T) {
+	app := &goBlog{cfg: createDefaultTestConfig(t)}
+	app.cfg.Server.PublicAddress = "https://example.com"
+	app.cfg.Blogs = map[string]*configBlog{
+		"en": {
+			Lang:     "en",
+			Comments: &configComments{Enabled: true},
+		},
+	}
+	app.cfg.DefaultBlog = "en"
+	require.NoError(t, app.initConfig(false))
+	require.NoError(t, app.initTemplateStrings())
+
+	// Submit entity-encoded and literal markup through the comment form
+	const commentInput = "a &lt;script&gt;alert(1)&lt;/script&gt;\nb < c & d\n&lt;img src=x onerror=alert(1)&gt;\n<i>italic</i>\r\nend"
+	data := url.Values{}
+	data.Add("target", "https://example.com/test")
+	data.Add("comment", commentInput)
+	req := httptest.NewRequest(http.MethodPost, commentPath, strings.NewReader(data.Encode()))
+	req.Header.Add(contentType, contenttype.WWWForm)
+	rec := httptest.NewRecorder()
+	app.createCommentFromRequest(rec, req.WithContext(context.WithValue(req.Context(), blogKey, "en")))
+	require.Equal(t, http.StatusFound, rec.Code)
+
+	// Comments are stored as entered, with normalized line endings
+	comments, err := app.db.getComments(&commentsRequestConfig{})
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	const storedComment = "a &lt;script&gt;alert(1)&lt;/script&gt;\nb < c & d\n&lt;img src=x onerror=alert(1)&gt;\n<i>italic</i>\nend"
+	assert.Equal(t, storedComment, comments[0].Comment)
+	assert.Equal(t, "Anonymous", comments[0].Name)
+
+	checkEscaped := func(t *testing.T, body string) {
+		t.Helper()
+		assert.NotContains(t, body, "<script")
+		assert.NotContains(t, body, "<img")
+		assert.NotContains(t, body, "<i>italic")
+		assert.Contains(t, body, "a &amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;<br>b &lt; c & d<br>&amp;lt;img src=x onerror=alert(1)&amp;gt;<br>&lt;i>italic&lt;/i><br>end")
+	}
+
+	// Public comment page
+	mux := chi.NewMux()
+	mux.Use(middleware.WithValue(blogKey, "en"))
+	mux.Get("/comment/{id}", app.serveComment)
+	req = httptest.NewRequest(http.MethodGet, "/comment/1", nil)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	checkEscaped(t, rec.Body.String())
+
+	// Owner's comment list
+	req = httptest.NewRequest(http.MethodGet, commentPath, nil)
+	rec = httptest.NewRecorder()
+	app.commentsAdmin(rec, req.WithContext(context.WithValue(req.Context(), pathKey, commentPath)))
+	require.Equal(t, http.StatusOK, rec.Code)
+	checkEscaped(t, rec.Body.String())
+}
+
 func Test_commentsEnabled(t *testing.T) {
 	app := &goBlog{
 		cfg: createDefaultTestConfig(t),
@@ -282,4 +342,88 @@ func Test_commentsURLSanitization(t *testing.T) {
 	require.Len(t, comments, 1)
 	assert.Empty(t, comments[0].Website)
 	assert.Empty(t, comments[0].Original)
+}
+
+func Test_normalizeCommentFields(t *testing.T) {
+	tests := []struct {
+		name                               string
+		comment, userName, website         string
+		wantComment, wantName, wantWebsite string
+		wantErr                            bool
+	}{
+		{name: "Plain", comment: " hello ", userName: " Alice ", website: "https://example.org/ ", wantComment: "hello", wantName: "Alice", wantWebsite: "https://example.org/"},
+		{name: "Line endings", comment: "a\r\nb\rc\n", wantComment: "a\nb\nc", wantName: "Anonymous"},
+		{name: "Markup is kept", comment: "<b>bold</b> &lt;i&gt;", wantComment: "<b>bold</b> &lt;i&gt;", wantName: "Anonymous"},
+		{name: "Invalid website", comment: "hi", userName: "Alice", website: "javascript:alert(1)", wantComment: "hi", wantName: "Alice"},
+		{name: "Empty comment", comment: " \r\n ", wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			comment, name, website, err := normalizeCommentFields(test.comment, test.userName, test.website)
+			if test.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, test.wantComment, comment)
+			assert.Equal(t, test.wantName, name)
+			assert.Equal(t, test.wantWebsite, website)
+		})
+	}
+}
+
+func Test_commentsLegacyMarkupRenderedEscaped(t *testing.T) {
+	app := &goBlog{cfg: createDefaultTestConfig(t)}
+	app.cfg.Server.PublicAddress = "https://example.com"
+	require.NoError(t, app.initConfig(false))
+	require.NoError(t, app.initTemplateStrings())
+
+	// Comments stored before the fix can contain literal markup and CRLF line endings
+	_, err := app.db.Exec(
+		"insert into comments (target, comment, name, website, original) values (?, ?, ?, ?, ?)",
+		"/legacy", "Hello\r\n<img src=x onerror=alert(1)>\r\n<b>bold</b>", "<i>Mallory</i>", "", "",
+	)
+	require.NoError(t, err)
+	comments, err := app.db.getComments(&commentsRequestConfig{target: "/legacy"})
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+
+	mux := chi.NewMux()
+	mux.Use(middleware.WithValue(blogKey, app.cfg.DefaultBlog))
+	mux.Get("/comment/{id}", app.serveComment)
+	req := httptest.NewRequest(http.MethodGet, "/comment/"+strconv.Itoa(comments[0].ID), nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	assert.NotContains(t, body, "<img")
+	assert.NotContains(t, body, "<b>bold")
+	assert.NotContains(t, body, "<i>Mallory")
+	assert.Contains(t, body, "Hello<br>&lt;img src=x onerror=alert(1)><br>&lt;b>bold&lt;/b>")
+	assert.Contains(t, body, "&lt;i>Mallory&lt;/i>")
+}
+
+func Test_writeCommentText(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"Empty", "", ""},
+		{"Single line", "a", "a"},
+		{"Multiple lines", "a\nb", "a<br>b"},
+		{"CRLF", "a\r\nb", "a<br>b"},
+		{"CR", "a\rb", "a<br>b"},
+		{"Trailing newline", "a\n", "a<br>"},
+		{"Only newline", "\n", "<br>"},
+		{"Escaped", "<b>&\"'", "&lt;b&gt;&amp;&#34;&#39;"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			b := &strings.Builder{}
+			hb := htmlbuilder.NewHTMLBuilder(b)
+			writeCommentText(hb, test.text)
+			assert.Equal(t, test.want, b.String())
+		})
+	}
 }

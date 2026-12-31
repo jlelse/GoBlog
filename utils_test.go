@@ -210,10 +210,33 @@ func Test_htmlText(t *testing.T) {
 	assert.Equal(t, "A & B < C", htmlText(`<p>A &amp; B &lt; C</p>`))
 	// Unclosed paragraphs
 	assert.Equal(t, "First\n\nSecond", htmlText(`<p>First<p>Second`))
-	// Text before block element is ignored once block element exists
-	assert.Equal(t, "Block", htmlText(`Before<p>Block</p>After`))
-	// Pre/code only without allowed block tags
-	assert.Equal(t, "Code content", htmlText(`<pre><code>Code content</code></pre>`))
+	// Text outside of block elements is kept
+	assert.Equal(t, "Before\n\nBlock\n\nAfter", htmlText(`Before<p>Block</p>After`))
+	assert.Equal(t, "Test\n\nAfter", htmlText(`<p>Test</p> After`))
+	assert.Equal(t, "Test\n\nAfter", htmlText("<blockquote>Test</blockquote>\nAfter"))
+	// Text inside elements with child elements is kept
+	assert.Equal(t, "Parent\n\nChild", htmlText(`<ul><li>Parent<ul><li>Child</li></ul></li></ul>`))
+	// Whitespace around paragraphs is trimmed
+	assert.Equal(t, "see\n\nfor details", htmlText(`see <p> for details`))
+	assert.Equal(t, "Test\n\nAfter", htmlText(`<p> Test </p><p></p>After`))
+	assert.Equal(t, "First\n\nSecond", htmlText("<p>First</p>\n\n<p>Second</p>"))
+	assert.Equal(t, "First\n\nSecond", htmlText("<p>First</p>&nbsp;<p>Second</p>"))
+	// Line breaks
+	assert.Equal(t, "Hi\nthere", htmlText(`<p>Hi<br>there</p>`))
+	assert.Equal(t, "line1\nline2", htmlText(`line1<br>line2`))
+	assert.Equal(t, "a\n\nb", htmlText(`<p>a<br><br>b</p>`))
+	// Pre blocks are ignored, inline code is kept
+	assert.Equal(t, "", htmlText(`<pre><code>Code content</code></pre>`))
+}
+
+func Test_cleanHTMLText(t *testing.T) {
+	// Inline formatting is stripped
+	assert.Equal(t, "Test", cleanHTMLText(`<b>Test</b>`))
+	// Entities are decoded
+	assert.Equal(t, "A & B < C", cleanHTMLText(`<p>A &amp; B &lt; C</p>`))
+	// Code blocks are kept
+	assert.Equal(t, "func main() {}", cleanHTMLText(`<pre><code>func main() {}</code></pre>`))
+	assert.Equal(t, "My config:\n\nport: 8080", cleanHTMLText(`<p>My config:</p><pre><code>port: 8080</code></pre>`))
 }
 
 func Benchmark_htmlText(b *testing.B) {

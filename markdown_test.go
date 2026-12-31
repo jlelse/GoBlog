@@ -84,7 +84,7 @@ func Test_markdown(t *testing.T) {
 		assert.NoError(t, err)
 
 		renderedText, err = app.renderText("```go\nfunc main() {}\n```")
-		assert.Equal(t, "func main() {}", renderedText)
+		assert.Equal(t, "", renderedText)
 		assert.NoError(t, err)
 
 		// Mark

@@ -21,8 +21,8 @@ func (a *goBlog) serveSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if q := r.Form.Get("q"); q != "" {
-		// Clean query
-		q = cleanHTMLText(q)
+		// Trim query
+		q = strings.TrimSpace(q)
 		// Redirect to results
 		http.Redirect(w, r, path.Join(servePath, searchEncode(q)), http.StatusFound)
 		return
@@ -47,7 +47,7 @@ func (a *goBlog) serveSearchResult(w http.ResponseWriter, r *http.Request) {
 
 func searchQuery(encoded string) (canonical, query string) {
 	raw := searchDecode(encoded)
-	query = cleanHTMLText(raw)
+	query = strings.TrimSpace(raw)
 	if query != raw || strings.ContainsAny(encoded, "\r\n") {
 		return searchEncode(query), query
 	}
