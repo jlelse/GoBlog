@@ -14,6 +14,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func Test_ttsTextParts(t *testing.T) {
+	app := &goBlog{cfg: createDefaultTestConfig(t)}
+	require.NoError(t, app.initConfig(false))
+	require.NoError(t, app.initTemplateStrings())
+
+	t.Run("Text and code", func(t *testing.T) {
+		p := &post{Blog: app.cfg.DefaultBlog, Content: "First paragraph.\n\n```go\nfunc main() {}\n```"}
+		parts, err := app.ttsTextParts(p)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"First paragraph."}, parts)
+	})
+
+	t.Run("Only code", func(t *testing.T) {
+		p := &post{Blog: app.cfg.DefaultBlog, Content: "```go\nfunc main() {}\n```"}
+		parts, err := app.ttsTextParts(p)
+		require.NoError(t, err)
+		assert.Empty(t, parts)
+	})
+}
+
 func Test_ttsEnabled(t *testing.T) {
 	newTestApp := func() *goBlog {
 		app := &goBlog{cfg: createDefaultTestConfig(t)}

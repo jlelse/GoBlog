@@ -193,9 +193,10 @@ Compatible with Indigenous, Quill, Micropublish, and other Micropub clients.
 
 Comments are received via Webmention or ActivityPub replies. Enable per blog in YAML (see [`example-config.yml`](/example-config.yml)).
 
-- **Admin UI**: `/comment` to list or delete comments
+- **Admin UI**: `/comment` to list or delete comments; comment pages link to an edit form
 - **Disable per post**: Add `comments: false` to front matter
 - **Comment form fields**: `target`, `comment`, `name`, `website`
+- **Plain text**: Comment text is trimmed with line endings normalized, name is trimmed and falls back to `Anonymous`, website is validated as http or https; HTML is escaped, never rendered. ActivityPub replies are converted from HTML to plain text.
 
 Comments trigger webmentions to the post's URL, notifying linked pages.
 

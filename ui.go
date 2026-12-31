@@ -380,6 +380,18 @@ func (a *goBlog) renderSearch(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
 	)
 }
 
+// writeCommentText writes comment text as escaped HTML, with newlines as line breaks.
+func writeCommentText(hb *htmlbuilder.HTMLBuilder, text string) {
+	first := true
+	for line := range strings.SplitSeq(normalizeLineEndings(text), "\n") {
+		if !first {
+			hb.WriteElementOpen("br")
+		}
+		first = false
+		hb.WriteEscaped(line)
+	}
+}
+
 func (a *goBlog) renderComment(h *htmlbuilder.HTMLBuilder, rd *renderData) {
 	c, ok := rd.Data.(*comment)
 	if !ok {
@@ -409,7 +421,7 @@ func (a *goBlog) renderComment(h *htmlbuilder.HTMLBuilder, rd *renderData) {
 			hb.WriteElementClose("p")
 			// Content
 			hb.WriteElementOpen("p", "class", "e-content")
-			hb.WriteUnescaped(strings.ReplaceAll(c.Comment, "\n", "<br>")) // Already escaped
+			writeCommentText(hb, c.Comment)
 			hb.WriteElementClose("p")
 			// Original
 			if c.Original != "" {
@@ -1368,7 +1380,7 @@ func (a *goBlog) renderCommentsAdmin(hb *htmlbuilder.HTMLBuilder, rd *renderData
 				hb.WriteElementClose("p")
 				// Comment
 				hb.WriteElementOpen("p")
-				hb.WriteUnescaped(strings.ReplaceAll(c.Comment, "\n", "<br>"))
+				writeCommentText(hb, c.Comment)
 				hb.WriteElementClose("p")
 				// Delete form
 				hb.WriteElementOpen("form", "class", "actions", "method", "post", "action", rd.Blog.getRelativePath(commentPath+commentDeleteSubPath))
@@ -1922,12 +1934,8 @@ func (a *goBlog) renderCommentEditor(h *htmlbuilder.HTMLBuilder, rd *renderData)
 			if c.Original != "" {
 				hb.WriteElementOpen("input", "type", "text", "disabled", "", "value", c.Original)
 			}
-			if c.Name != "" {
-				hb.WriteElementOpen("input", "type", "text", "name", "name", "placeholder", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "nameopt"), "value", c.Name)
-			}
-			if c.Website != "" {
-				hb.WriteElementOpen("input", "type", "url", "name", "website", "placeholder", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "websiteopt"), "value", c.Website)
-			}
+			hb.WriteElementOpen("input", "type", "text", "name", "name", "placeholder", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "nameopt"), "value", c.Name)
+			hb.WriteElementOpen("input", "type", "url", "name", "website", "placeholder", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "websiteopt"), "value", c.Website)
 			hb.WriteTextElement("textarea", c.Comment, "name", "comment", "required", "", "placeholder", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "comment"))
 			hb.WriteElementOpen("input", "type", "submit", "value", a.ts.GetTemplateStringVariant(rd.Blog.Lang, "update"))
 			hb.WriteElementClose("form")

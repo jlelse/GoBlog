@@ -18,6 +18,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 	"uuid"
 
@@ -325,6 +326,11 @@ func (a *goBlog) apHandleInbox(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+// createAPReplyComment stores a public ActivityPub reply as comment, converting its HTML content to plain text
+func (a *goBlog) createAPReplyComment(blog *configBlog, replyTarget, content, actorName, actorLink, noteURI string) {
+	_, _, _ = a.createComment(blog, replyTarget, cleanHTMLText(content), strings.TrimSpace(actorName), actorLink, noteURI)
+}
+
 func (a *goBlog) apOnCreateUpdate(blog *configBlog, requestActor *ap.Actor, activity *ap.Activity) {
 	object, err := ap.ToObject(activity.Object)
 	if err != nil {
@@ -347,14 +353,14 @@ func (a *goBlog) apOnCreateUpdate(blog *configBlog, requestActor *ap.Actor, acti
 		if replyTarget := inReplyTo.GetLink().String(); replyTarget != "" && a.isLocalURL(replyTarget) {
 			if object.To.Contains(ap.PublicNS) || object.CC.Contains(ap.PublicNS) {
 				// Public reply - comment
-				_, _, _ = a.createComment(blog, replyTarget, content, actorName, actorLink, noteURI)
+				a.createAPReplyComment(blog, replyTarget, content, actorName, actorLink, noteURI)
 				return
 			}
 			// Private reply - notification
 			buf := bufferpool.Get()
 			defer bufferpool.Put(buf)
-			fmt.Fprintf(buf, "New private ActivityPub reply to %s from %s\n", cleanHTMLText(replyTarget), cleanHTMLText(noteURI))
-			fmt.Fprintf(buf, "Author: %s (%s)", cleanHTMLText(actorName), cleanHTMLText(actorLink))
+			fmt.Fprintf(buf, "New private ActivityPub reply to %s from %s\n", httpURLOrEmpty(replyTarget), httpURLOrEmpty(noteURI))
+			fmt.Fprintf(buf, "Author: %s (%s)", strings.TrimSpace(actorName), httpURLOrEmpty(actorLink))
 			buf.WriteString("\n\n")
 			buf.WriteString(cleanHTMLText(content))
 			a.sendNotification(buf.String())
@@ -366,8 +372,8 @@ func (a *goBlog) apOnCreateUpdate(blog *configBlog, requestActor *ap.Actor, acti
 		// Notification
 		buf := bufferpool.Get()
 		defer bufferpool.Put(buf)
-		fmt.Fprintf(buf, "New ActivityPub mention on %s\n", cleanHTMLText(noteURI))
-		fmt.Fprintf(buf, "Author: %s (%s)", cleanHTMLText(actorName), cleanHTMLText(actorLink))
+		fmt.Fprintf(buf, "New ActivityPub mention on %s\n", httpURLOrEmpty(noteURI))
+		fmt.Fprintf(buf, "Author: %s (%s)", strings.TrimSpace(actorName), httpURLOrEmpty(actorLink))
 		buf.WriteString("\n\n")
 		buf.WriteString(cleanHTMLText(content))
 		a.sendNotification(buf.String())

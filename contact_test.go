@@ -49,10 +49,10 @@ func Test_contact(t *testing.T) {
 	// Make contact form request
 	rec := httptest.NewRecorder()
 	data := url.Values{}
-	data.Add("name", "Test User")
+	data.Add("name", "Test <User>")
 	data.Add("email", "test@example.net")
-	data.Add("website", "https://test.example.com")
-	data.Add("message", "This is a test contact message")
+	data.Add("website", "https://test.example.com/?a=1&copy=2")
+	data.Add("message", "This is a test contact message with x<y")
 	req := httptest.NewRequest(http.MethodPost, "/contact", strings.NewReader(data.Encode()))
 	req.Header.Add(contentType, contenttype.WWWForm)
 	app.sendContactSubmission(rec, req.WithContext(context.WithValue(req.Context(), blogKey, "en")))
@@ -70,9 +70,10 @@ func Test_contact(t *testing.T) {
 	assert.Contains(t, values.Passwords, "pass")
 	assert.Contains(t, values.Froms, "from@example.org")
 	assert.Contains(t, values.Rcpts, "to@example.org")
-	assert.Contains(t, string(values.Datas[0]), "This is a test contact message")
+	assert.Contains(t, string(values.Datas[0]), "This is a test contact message with x<y")
 	assert.Contains(t, string(values.Datas[0]), "test@example.net")
-	assert.Contains(t, string(values.Datas[0]), "https://test.example.com")
-	assert.Contains(t, string(values.Datas[0]), "Test User")
+	// "=" is quoted-printable encoded in the mail body
+	assert.Contains(t, string(values.Datas[0]), "https://test.example.com/?a=3D1&copy=3D2")
+	assert.Contains(t, string(values.Datas[0]), "Test <User>")
 	assert.Contains(t, string(values.Datas[0]), "Neue Kontaktnachricht")
 }

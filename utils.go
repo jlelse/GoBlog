@@ -279,18 +279,36 @@ func mBytesString(size int64) string {
 	return fmt.Sprintf("%.2f MB", datasize.ByteSize(size).MBytes()) //nolint:gosec
 }
 
-// Policy for cleaning HTML to text
-var textPolicy = bluemonday.StrictPolicy().
-	AllowElements("h1", "h2", "h3", "h4", "h5", "h6"). // Headers
-	AllowElements("p").                                // Paragraphs
-	AllowElements("ol", "ul", "li").                   // Lists
-	AllowElements("blockquote")                        // Blockquotes
+// textPolicy is the policy for converting HTML to text for summaries and TTS, skipping code blocks
+var textPolicy = newTextPolicy(true)
 
+// contentTextPolicy is the policy for converting HTML content to plain text, keeping code blocks
+var contentTextPolicy = newTextPolicy(false)
+
+func newTextPolicy(skipCode bool) *bluemonday.Policy {
+	p := bluemonday.StrictPolicy().
+		AllowElements("h1", "h2", "h3", "h4", "h5", "h6"). // Headers
+		AllowElements("p").                                // Paragraphs
+		AllowElements("ol", "ul", "li").                   // Lists
+		AllowElements("blockquote").                       // Blockquotes
+		AllowElements("br")                                // Line breaks
+	if skipCode {
+		p.SkipElementsContent("pre") // Code blocks
+	}
+	return p
+}
+
+// htmlText converts HTML to plain text and skips code blocks. The result can contain
+// '<' and '&' from decoded entities and has to be escaped when it is written as HTML.
 func htmlText(r io.Reader) (string, error) {
+	return htmlTextWithPolicy(r, textPolicy)
+}
+
+func htmlTextWithPolicy(r io.Reader, policy *bluemonday.Policy) (string, error) {
 	// Filter HTML
 	sanitized := bufferpool.Get()
 	defer bufferpool.Put(sanitized)
-	if err := textPolicy.SanitizeReaderToWriter(r, sanitized); err != nil {
+	if err := policy.SanitizeReaderToWriter(r, sanitized); err != nil {
 		return "", err
 	}
 	raw := sanitized.Bytes()
@@ -359,26 +377,63 @@ func isParagraphTag(tag string) bool {
 
 func htmlElementChildrenToText(parent *html.Node, inOL bool, text *strings.Builder) {
 	i := 0
+	hasContent, afterParagraph := false, false
 	var numBuf [20]byte
 	for c := parent.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.TextNode {
+			// Keep text outside of elements, but ignore formatting whitespace
+			data := strings.TrimLeftFunc(c.Data, unicode.IsSpace)
+			if data == "" {
+				continue
+			}
+			if next := c.NextSibling; next == nil || (next.Type == html.ElementNode && (isParagraphTag(next.Data) || next.Data == "br")) {
+				data = strings.TrimRightFunc(data, unicode.IsSpace)
+				if data == "" {
+					continue
+				}
+			}
+			if hasContent && afterParagraph {
+				_, _ = text.WriteString("\n\n")
+			}
+			_, _ = text.WriteString(data)
+			hasContent, afterParagraph = true, false
+			continue
+		}
 		if c.Type != html.ElementNode {
 			continue
 		}
-		// Not first child and starts a new paragraph
-		if i > 0 && isParagraphTag(c.Data) {
+		if c.Data == "br" {
+			if hasContent && !afterParagraph {
+				_, _ = text.WriteString("\n")
+			}
+			continue
+		}
+		paragraph := isParagraphTag(c.Data)
+		childIndex := i
+		i++
+		child := builderpool.Get()
+		if hasElementChild(c) {
+			htmlElementChildrenToText(c, c.Data == "ol", child)
+		} else {
+			htmlNodeToText(c, child)
+		}
+		childText := strings.TrimSpace(child.String())
+		if childText == "" {
+			builderpool.Put(child)
+			continue
+		}
+		// Not first content and starts or follows a paragraph
+		if hasContent && (paragraph || afterParagraph) {
 			_, _ = text.WriteString("\n\n")
 		}
 		// List item in ordered list
 		if inOL && c.Data == "li" {
-			_, _ = text.Write(strconv.AppendInt(numBuf[:0], int64(i+1), 10))
+			_, _ = text.Write(strconv.AppendInt(numBuf[:0], int64(childIndex+1), 10))
 			_, _ = text.WriteString(". ")
 		}
-		if hasElementChild(c) {
-			htmlElementChildrenToText(c, c.Data == "ol", text)
-		} else {
-			htmlNodeToText(c, text)
-		}
-		i++
+		_, _ = text.WriteString(childText)
+		builderpool.Put(child)
+		hasContent, afterParagraph = true, paragraph
 	}
 }
 
@@ -391,6 +446,9 @@ func htmlNodeToText(n *html.Node, text io.StringWriter) {
 	}
 }
 
+// cleanHTMLText converts HTML content to plain text, keeping code blocks. The result
+// can contain '<' and '&' from decoded entities and has to be escaped when it is
+// written as HTML.
 func cleanHTMLText(s string) string {
 	if s == "" {
 		return ""
@@ -398,8 +456,7 @@ func cleanHTMLText(s string) string {
 	if !strings.ContainsAny(s, "<&\r\x00") {
 		return strings.TrimSpace(s)
 	}
-	// htmlText policy is already strict enough
-	r, _ := htmlText(strings.NewReader(s))
+	r, _ := htmlTextWithPolicy(strings.NewReader(s), contentTextPolicy)
 	return r
 }
 

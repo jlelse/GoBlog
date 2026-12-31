@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"go.goblog.app/app/pkgs/builderpool"
@@ -23,6 +24,26 @@ type comment struct {
 	Website  string
 	Comment  string
 	Original string
+}
+
+// normalizeLineEndings converts CRLF and CR line endings to LF
+func normalizeLineEndings(s string) string {
+	if !strings.ContainsRune(s, '\r') {
+		return s
+	}
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+}
+
+// normalizeCommentFields normalizes the plain text comment fields shared by the comment form and the comment editor.
+// Comment text is stored as entered and escaped when rendering, so HTML is displayed as text.
+func normalizeCommentFields(comment, name, website string) (string, string, string, error) {
+	comment = strings.TrimSpace(normalizeLineEndings(comment))
+	if comment == "" {
+		return "", "", "", errors.New("comment is empty")
+	}
+	name = cmp.Or(strings.TrimSpace(name), "Anonymous")
+	website = httpURLOrEmpty(website)
+	return comment, name, website, nil
 }
 
 func (a *goBlog) serveComment(w http.ResponseWriter, r *http.Request) {
@@ -72,14 +93,12 @@ func (a *goBlog) createComment(bc *configBlog, target, comment, name, website, o
 	if err != nil {
 		return "", status, err
 	}
-	// Check and clean comment
-	comment = cleanHTMLText(comment)
-	if comment == "" {
-		return "", http.StatusBadRequest, errors.New("comment is empty")
+	// Check and normalize comment fields
+	comment, name, website, err = normalizeCommentFields(comment, name, website)
+	if err != nil {
+		return "", http.StatusBadRequest, err
 	}
-	name = cmp.Or(cleanHTMLText(name), "Anonymous")
-	website = httpURLOrEmpty(cleanHTMLText(website))
-	original = httpURLOrEmpty(cleanHTMLText(original))
+	original = httpURLOrEmpty(original)
 	if original != "" {
 		// Check if comment already exists
 		exists, id, err := a.db.commentIDByOriginal(original)

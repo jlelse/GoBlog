@@ -127,7 +127,7 @@ For manual TLS (with your own certificate files), use `httpsCert` and `httpsKey`
 
 ## Security Headers
 
-When `securityHeaders: true` (auto-enabled with HTTPS), GoBlog sets these HTTP headers:
+When `securityHeaders: true` (auto-enabled when GoBlog handles HTTPS itself, but not with a [reverse proxy](#reverse-proxy-setup)), GoBlog sets these HTTP headers:
 
 | Header | Value |
 |--------|-------|
@@ -178,6 +178,15 @@ yourdomain.com {
     reverse_proxy localhost:8080
 }
 ```
+
+**Important:** The [security headers](#security-headers) (including the Content Security Policy) are only enabled automatically together with HTTPS handled by GoBlog itself (`publicHttps` or `httpsCert` and `httpsKey`). With a reverse proxy terminating TLS, set `securityHeaders: true` explicitly:
+
+```yaml
+server:
+  securityHeaders: true
+```
+
+Without them, responses have no Content Security Policy, `X-Content-Type-Options` or `Referrer-Policy`, so any HTML or JavaScript that ends up in a page runs in the context of your blog, including the logged-in admin pages.
 
 ## Data Storage
 

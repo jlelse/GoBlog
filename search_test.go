@@ -46,4 +46,10 @@ func Test_searchEncoding(t *testing.T) {
 		assert.Equal(t, testString, query)
 	}
 	assert.Empty(t, searchDecode("dGVzdB=="))
+
+	// HTML characters in queries are kept
+	encoded := searchEncode("a<b")
+	canonical, query := searchQuery(encoded)
+	assert.Equal(t, encoded, canonical)
+	assert.Equal(t, "a<b", query)
 }
