@@ -18,7 +18,7 @@ require (
 	github.com/dmulholl/mp3lib v1.0.0
 	github.com/elnormous/contenttype v1.0.4
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6
-	github.com/emersion/go-smtp v0.26.0
+	github.com/emersion/go-smtp v0.26.1
 	github.com/go-acme/lego/v5 v5.10.3
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-chi/cors v1.2.2
@@ -26,8 +26,8 @@ require (
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/gofrs/flock v0.13.2
 	github.com/gophertools/requests/v2 v2.26.0
-	github.com/goplus/ixgo v1.3.0
-	github.com/goplus/reflectx v1.8.6
+	github.com/goplus/ixgo v1.3.1
+	github.com/goplus/reflectx v1.8.7
 	github.com/gorilla/sessions v1.4.0
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	github.com/jlaffaye/ftp v0.2.4
@@ -106,8 +106,8 @@ require (
 	github.com/subosito/gotenv v1.6.0 // indirect
 	github.com/tdewolff/parse/v2 v2.25.0 // indirect
 	github.com/tinylib/msgp v1.6.5 // indirect
-	github.com/visualfc/funcval v0.1.5 // indirect
-	github.com/visualfc/gid v0.3.7 // indirect
+	github.com/visualfc/funcval v0.1.6 // indirect
+	github.com/visualfc/gid v0.3.8 // indirect
 	github.com/visualfc/goembed v0.3.4 // indirect
 	github.com/visualfc/xtype v0.3.3 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
