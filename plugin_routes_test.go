@@ -94,10 +94,11 @@ func TestEmbeddedPluginMCPRoute(t *testing.T) {
 	require.NoError(t, app.initPlugins())
 	app.reloadRouter()
 
-	req := httptest.NewRequest(http.MethodDelete, "/custom-mcp", nil)
+	req := httptest.NewRequest(http.MethodPost, "/custom-mcp", nil)
 	rr := httptest.NewRecorder()
 	app.getAppRouter().ServeHTTP(rr, req)
-	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.Equal(t, http.StatusUnauthorized, rr.Code)
+	assert.Contains(t, rr.Header().Get("WWW-Authenticate"), "Bearer")
 }
 
 func TestPluginRouteValidation(t *testing.T) {

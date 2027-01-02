@@ -251,7 +251,9 @@ Exposes your blog as an [MCP (Model Context Protocol)](https://modelcontextproto
 - `list_tags`: List all tags (taxonomy values) for a blog, optionally specify a taxonomy name
 - `get_blog_stats`: Get statistics including post counts, characters, words, and words per post by year/month
 - `list_webmentions`: List webmentions with filtering by target URL and status
+- `count_webmentions`: Count webmentions matching target URL and status filters
 - `list_comments`: List comments on posts, optionally filter by target path
+- `count_comments`: Count comments optionally filtered by target path
 
 ```yaml
 plugins:
@@ -262,6 +264,8 @@ plugins:
 ```
 
 **Authentication:** Uses GoBlog's app passwords. Create an app password in Settings, then use it as a Bearer token (`Authorization: Bearer <app-password>`) or via HTTP Basic Auth.
+
+**Client restrictions:** The endpoint is intended for non-browser clients such as CLI tools and agent runtimes. Requests with an `Origin` header are rejected with `403 Forbidden`; no CORS headers are sent.
 
 **Testing:** Install the [MCP Inspector](https://github.com/modelcontextprotocol/inspector) with `npx @modelcontextprotocol/inspector`. Select "Streamable HTTP" as transport type, enter `https://yourblog.example.com/mcp` as the URL, add header `Authorization: Bearer <app-password>`, and click "Connect".
 

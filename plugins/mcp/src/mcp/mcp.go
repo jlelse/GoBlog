@@ -12,17 +12,28 @@ import (
 )
 
 const (
-	protocolVersion = "2025-11-25"
-	serverName      = "goblog-mcp"
-	serverVersion   = "1.0.0"
-
-	jsonRPCVersion = "2.0"
-
+	protocolVersion       = "2025-11-25"
+	legacyProtocol1       = "2025-03-26"
+	legacyProtocol2       = "2025-06-18"
+	serverName            = "goblog-mcp"
+	serverVersion         = "1.0.0"
+	jsonRPCVersion        = "2.0"
 	errCodeParseError     = -32700
 	errCodeInvalidRequest = -32600
 	errCodeMethodNotFound = -32601
 	errCodeInvalidParams  = -32602
 )
+
+var supportedProtocolVersions = map[string]struct{}{
+	legacyProtocol1: {},
+	legacyProtocol2: {},
+	protocolVersion: {},
+}
+
+var readOnlyToolAnnotations = map[string]any{
+	"readOnlyHint":  true,
+	"openWorldHint": false,
+}
 
 type plugin struct {
 	app  plugintypes.App
@@ -62,16 +73,16 @@ func (p *plugin) Routes() []plugintypes.Route {
 
 type jsonRPCRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
-	ID      any             `json:"id,omitempty"`
+	ID      json.RawMessage `json:"id,omitempty"`
 	Method  string          `json:"method"`
 	Params  json.RawMessage `json:"params,omitempty"`
 }
 
 type jsonRPCResponse struct {
-	JSONRPC string    `json:"jsonrpc"`
-	ID      any       `json:"id,omitempty"`
-	Result  any       `json:"result,omitempty"`
-	Error   *rpcError `json:"error,omitempty"`
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
 }
 
 type rpcError struct {
@@ -103,9 +114,10 @@ type initializeResult struct {
 }
 
 type toolDef struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	InputSchema any    `json:"inputSchema"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema any            `json:"inputSchema"`
+	Annotations map[string]any `json:"annotations,omitempty"`
 }
 
 type toolsListResult struct {
@@ -125,27 +137,31 @@ type toolCallResult struct {
 // Main handler
 
 func (p *plugin) handleMCP(w http.ResponseWriter, r *http.Request) {
-	if origin := r.Header.Get("Origin"); origin != "" {
-		w.Header().Set("Access-Control-Allow-Origin", origin)
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, MCP-Protocol-Version, MCP-Session-Id")
-		w.Header().Set("Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusOK)
-			return
-		}
+	if r.Header.Get("Origin") != "" {
+		writeJSONStatus(w, http.StatusForbidden, &jsonRPCResponse{
+			JSONRPC: jsonRPCVersion,
+			Error:   &rpcError{Code: errCodeInvalidRequest, Message: "Browser requests are not allowed"},
+		})
+		return
 	}
 
 	switch r.Method {
 	case http.MethodPost:
 		p.handlePost(w, r)
-	case http.MethodGet:
-		p.app.ServeError(w, r, "", http.StatusMethodNotAllowed)
-	case http.MethodDelete:
-		w.WriteHeader(http.StatusOK)
 	case http.MethodOptions:
-		w.WriteHeader(http.StatusOK)
+		w.WriteHeader(http.StatusNoContent)
+	case http.MethodGet, http.MethodDelete:
+		w.Header().Set("Allow", "POST, OPTIONS")
+		writeJSONStatus(w, http.StatusMethodNotAllowed, &jsonRPCResponse{
+			JSONRPC: jsonRPCVersion,
+			Error:   &rpcError{Code: errCodeInvalidRequest, Message: "Method not allowed"},
+		})
 	default:
-		p.app.ServeError(w, r, "", http.StatusMethodNotAllowed)
+		w.Header().Set("Allow", "POST, OPTIONS")
+		writeJSONStatus(w, http.StatusMethodNotAllowed, &jsonRPCResponse{
+			JSONRPC: jsonRPCVersion,
+			Error:   &rpcError{Code: errCodeInvalidRequest, Message: "Method not allowed"},
+		})
 	}
 }
 
@@ -155,14 +171,17 @@ func (p *plugin) checkAuth(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	// Check Bearer token as app password
-	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-		token := strings.TrimPrefix(auth, "Bearer ")
-		if p.app.CheckAppPassword(token) {
+	if auth := r.Header.Get("Authorization"); len(auth) >= 7 && strings.EqualFold(auth[:7], "bearer ") {
+		token := strings.TrimSpace(auth[7:])
+		if token != "" && p.app.CheckAppPassword(token) {
 			return true
 		}
 	}
 	w.Header().Set("WWW-Authenticate", `Bearer realm="mcp"`)
-	w.WriteHeader(http.StatusUnauthorized)
+	writeJSONStatus(w, http.StatusUnauthorized, &jsonRPCResponse{
+		JSONRPC: jsonRPCVersion,
+		Error:   &rpcError{Code: errCodeInvalidRequest, Message: "Unauthorized"},
+	})
 	return false
 }
 
@@ -173,7 +192,7 @@ func (p *plugin) handlePost(w http.ResponseWriter, r *http.Request) {
 
 	var req jsonRPCRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, &jsonRPCResponse{
+		writeJSONStatus(w, http.StatusBadRequest, &jsonRPCResponse{
 			JSONRPC: jsonRPCVersion,
 			Error:   &rpcError{Code: errCodeParseError, Message: "Parse error"},
 		})
@@ -181,7 +200,7 @@ func (p *plugin) handlePost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.JSONRPC != jsonRPCVersion {
-		writeJSON(w, &jsonRPCResponse{
+		writeJSONStatus(w, http.StatusBadRequest, &jsonRPCResponse{
 			JSONRPC: jsonRPCVersion,
 			ID:      req.ID,
 			Error:   &rpcError{Code: errCodeInvalidRequest, Message: "Invalid JSON-RPC version"},
@@ -189,8 +208,28 @@ func (p *plugin) handlePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Handle notifications (no ID)
-	if req.ID == nil {
+	if req.Method != "initialize" {
+		if version := r.Header.Get("MCP-Protocol-Version"); version != "" {
+			if _, ok := supportedProtocolVersions[version]; !ok {
+				writeJSONStatus(w, http.StatusBadRequest, &jsonRPCResponse{
+					JSONRPC: jsonRPCVersion,
+					ID:      req.ID,
+					Error: &rpcError{
+						Code:    errCodeInvalidParams,
+						Message: "Unsupported protocol version",
+						Data: map[string]any{
+							"supported": []string{legacyProtocol1, legacyProtocol2, protocolVersion},
+							"requested": version,
+						},
+					},
+				})
+				return
+			}
+		}
+	}
+
+	// Handle notifications and JSON-RPC responses (no ID)
+	if len(req.ID) == 0 {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
@@ -201,7 +240,7 @@ func (p *plugin) handlePost(w http.ResponseWriter, r *http.Request) {
 
 	switch req.Method {
 	case "initialize":
-		result = p.handleInitialize()
+		result, rpcErr = p.handleInitialize(req.Params)
 	case "ping":
 		result = map[string]any{}
 	case "tools/list":
@@ -224,9 +263,21 @@ func (p *plugin) handlePost(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
-func (p *plugin) handleInitialize() *initializeResult {
+func (p *plugin) handleInitialize(params json.RawMessage) (*initializeResult, *rpcError) {
+	version := protocolVersion
+	if len(params) > 0 {
+		var initParams struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		if err := json.Unmarshal(params, &initParams); err != nil {
+			return nil, &rpcError{Code: errCodeInvalidParams, Message: "Invalid params: " + err.Error()}
+		}
+		if _, ok := supportedProtocolVersions[initParams.ProtocolVersion]; ok {
+			version = initParams.ProtocolVersion
+		}
+	}
 	return &initializeResult{
-		ProtocolVersion: protocolVersion,
+		ProtocolVersion: version,
 		Capabilities: capabilities{
 			Tools: &toolsCap{ListChanged: false},
 		},
@@ -234,12 +285,12 @@ func (p *plugin) handleInitialize() *initializeResult {
 			Name:    serverName,
 			Version: serverVersion,
 		},
-		Instructions: "GoBlog MCP Server. Read-only access to blog posts, stats, webmentions and comments. Core: list_blogs, list_posts (supports parameter/tag filtering), get_post, search_posts, count_posts. Discovery: list_sections, list_tags. Stats: get_blog_stats. Engagement: list_webmentions, list_comments.",
-	}
+		Instructions: "GoBlog MCP Server. Read-only access to blog posts, stats, webmentions and comments. Core: list_blogs, list_posts (supports parameter/tag filtering), get_post, search_posts, count_posts. Discovery: list_sections, list_tags. Stats: get_blog_stats. Engagement: list_webmentions, count_webmentions, list_comments, count_comments.",
+	}, nil
 }
 
 func (p *plugin) handleToolsList() *toolsListResult {
-	return &toolsListResult{
+	result := &toolsListResult{
 		Tools: []toolDef{
 			{
 				Name:        "list_blogs",
@@ -448,6 +499,25 @@ func (p *plugin) handleToolsList() *toolsListResult {
 				},
 			},
 			{
+				Name:        "count_webmentions",
+				Description: "Count webmentions matching the given filters.",
+				InputSchema: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"target": map[string]any{
+							"type":        "string",
+							"description": "Filter by target URL or path",
+						},
+						"status": map[string]any{
+							"type":        "string",
+							"description": "Filter by status (new, verified, approved). Default: all",
+							"enum":        []string{"new", "verified", "approved"},
+						},
+					},
+					"additionalProperties": false,
+				},
+			},
+			{
 				Name:        "list_comments",
 				Description: "List comments on posts. Optionally filter by target path (post path or another comments path).",
 				InputSchema: map[string]any{
@@ -472,8 +542,26 @@ func (p *plugin) handleToolsList() *toolsListResult {
 					"additionalProperties": false,
 				},
 			},
+			{
+				Name:        "count_comments",
+				Description: "Count comments matching the given filters.",
+				InputSchema: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"target": map[string]any{
+							"type":        "string",
+							"description": "Filter by target post path",
+						},
+					},
+					"additionalProperties": false,
+				},
+			},
 		},
 	}
+	for i := range result.Tools {
+		result.Tools[i].Annotations = readOnlyToolAnnotations
+	}
+	return result
 }
 
 func (p *plugin) handleToolsCall(params json.RawMessage) (any, *rpcError) {
@@ -506,6 +594,10 @@ func (p *plugin) handleToolsCall(params json.RawMessage) (any, *rpcError) {
 		return p.toolListWebmentions(call.Arguments), nil
 	case "list_comments":
 		return p.toolListComments(call.Arguments), nil
+	case "count_webmentions":
+		return p.toolCountWebmentions(call.Arguments), nil
+	case "count_comments":
+		return p.toolCountComments(call.Arguments), nil
 	default:
 		return nil, &rpcError{Code: errCodeInvalidParams, Message: "Unknown tool: " + call.Name}
 	}
@@ -818,7 +910,46 @@ func (p *plugin) toolGetBlogStats(args json.RawMessage) *toolCallResult {
 		return errorResult("Failed to get blog stats")
 	}
 
-	resultJSON, _ := json.Marshal(stats)
+	type statsRow struct {
+		Name         string `json:"name"`
+		Posts        string `json:"posts"`
+		Chars        string `json:"chars"`
+		Words        string `json:"words"`
+		WordsPerPost string `json:"wordsPerPost"`
+	}
+	type statsResult struct {
+		Total  statsRow              `json:"total"`
+		NoDate statsRow              `json:"noDate"`
+		Years  []statsRow            `json:"years"`
+		Months map[string][]statsRow `json:"months"`
+	}
+	convertRow := func(row plugintypes.BlogStatsRow) statsRow {
+		return statsRow{
+			Name:         row.Name,
+			Posts:        row.Posts,
+			Chars:        row.Chars,
+			Words:        row.Words,
+			WordsPerPost: row.WordsPerPost,
+		}
+	}
+	result := statsResult{
+		Total:  convertRow(stats.Total),
+		NoDate: convertRow(stats.NoDate),
+		Years:  make([]statsRow, len(stats.Years)),
+		Months: make(map[string][]statsRow, len(stats.Months)),
+	}
+	for i, year := range stats.Years {
+		result.Years[i] = convertRow(year)
+	}
+	for year, months := range stats.Months {
+		rows := make([]statsRow, len(months))
+		for i, month := range months {
+			rows[i] = convertRow(month)
+		}
+		result.Months[year] = rows
+	}
+
+	resultJSON, _ := json.Marshal(result)
 	return &toolCallResult{
 		Content: []textContent{{Type: "text", Text: string(resultJSON)}},
 	}
@@ -857,6 +988,7 @@ func (p *plugin) toolListWebmentions(args json.RawMessage) *toolCallResult {
 		URL     string `json:"url,omitempty"`
 		Author  string `json:"author,omitempty"`
 		Title   string `json:"title,omitempty"`
+		Content string `json:"content,omitempty"`
 		Status  string `json:"status"`
 		Created string `json:"created"`
 	}
@@ -869,12 +1001,39 @@ func (p *plugin) toolListWebmentions(args json.RawMessage) *toolCallResult {
 			URL:     m.Url,
 			Author:  m.Author,
 			Title:   m.Title,
+			Content: m.Content,
 			Status:  m.Status,
 			Created: m.Created,
 		})
 	}
 
 	resultJSON, _ := json.Marshal(results)
+	return &toolCallResult{
+		Content: []textContent{{Type: "text", Text: string(resultJSON)}},
+	}
+}
+
+func (p *plugin) toolCountWebmentions(args json.RawMessage) *toolCallResult {
+	var params struct {
+		Target string `json:"target"`
+		Status string `json:"status"`
+	}
+	if args != nil {
+		if err := json.Unmarshal(args, &params); err != nil {
+			return errorResult("Invalid arguments: " + err.Error())
+		}
+	}
+
+	count, err := p.app.CountWebmentions(&plugintypes.WebmentionsQuery{
+		Target: params.Target,
+		Status: params.Status,
+	})
+	if err != nil {
+		log.Println("mcp: count_webmentions error:", err)
+		return errorResult("Failed to count webmentions")
+	}
+
+	resultJSON, _ := json.Marshal(map[string]int{"count": count})
 	return &toolCallResult{
 		Content: []textContent{{Type: "text", Text: string(resultJSON)}},
 	}
@@ -930,6 +1089,30 @@ func (p *plugin) toolListComments(args json.RawMessage) *toolCallResult {
 	}
 }
 
+func (p *plugin) toolCountComments(args json.RawMessage) *toolCallResult {
+	var params struct {
+		Target string `json:"target"`
+	}
+	if args != nil {
+		if err := json.Unmarshal(args, &params); err != nil {
+			return errorResult("Invalid arguments: " + err.Error())
+		}
+	}
+
+	count, err := p.app.CountComments(&plugintypes.CommentsQuery{
+		Target: params.Target,
+	})
+	if err != nil {
+		log.Println("mcp: count_comments error:", err)
+		return errorResult("Failed to count comments")
+	}
+
+	resultJSON, _ := json.Marshal(map[string]int{"count": count})
+	return &toolCallResult{
+		Content: []textContent{{Type: "text", Text: string(resultJSON)}},
+	}
+}
+
 // Helpers
 
 func errorResult(msg string) *toolCallResult {
@@ -940,7 +1123,12 @@ func errorResult(msg string) *toolCallResult {
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
+	writeJSONStatus(w, http.StatusOK, v)
+}
+
+func writeJSONStatus(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		log.Println("mcp: error encoding response:", err)
 	}
