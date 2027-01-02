@@ -3,6 +3,7 @@ package aitldr
 
 import (
 	"context"
+	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -26,12 +27,12 @@ type plugin struct {
 func GetPlugin() (
 	plugintypes.SetConfig, plugintypes.SetApp, plugintypes.AssetInitializer,
 	plugintypes.PostCreatedHook,
-	plugintypes.UIPost, plugintypes.UI2,
+	plugintypes.UIPost, plugintypes.UIHead,
 	plugintypes.Routes, plugintypes.UIFilter,
 ) {
 	p := &plugin{}
 	postHandler := postPlugin{p: p}
-	return p, p, p, p, postHandler, documentPlugin{p: p}, p, postHandler
+	return p, p, p, p, postHandler, headPlugin{p: p}, p, postHandler
 }
 
 func (p *plugin) SetApp(app plugintypes.App) {
@@ -115,17 +116,23 @@ func (h postPlugin) RenderPost(renderContext plugintypes.RenderContext, post plu
 	h.p.RenderPost(renderContext, post, doc)
 }
 
-type documentPlugin struct {
+type headPlugin struct {
 	p *plugin
 }
 
-func (h documentPlugin) ShouldRender(rc plugintypes.RenderContext) bool {
+func (h headPlugin) ShouldRender(rc plugintypes.RenderContext) bool {
 	post := rc.GetPost()
 	return post != nil && post.GetFirstParameterValue(postParam) != ""
 }
 
-func (h documentPlugin) RenderWithDocument(renderContext plugintypes.RenderContext, doc *goquery.Document) {
-	h.p.RenderWithDocument(renderContext, doc)
+func (h headPlugin) RenderHead(_ plugintypes.RenderContext, out io.Writer) {
+	p := h.p
+	if p.app == nil || p.app.AssetHash("aitldr.css") == "" {
+		return
+	}
+
+	hb := htmlbuilder.NewHTMLBuilder(out)
+	hb.WriteElementOpen("link", "rel", "stylesheet", "href", p.app.AssetPath("aitldr.css"))
 }
 
 func (p *plugin) RenderPost(renderContext plugintypes.RenderContext, post plugintypes.Post, doc *goquery.Document) {
@@ -185,21 +192,6 @@ func (p *plugin) InitAssets() {
 	if p.app != nil {
 		_ = p.app.CompileAsset("aitldr.css", strings.NewReader(customCSS))
 	}
-}
-
-func (p *plugin) RenderWithDocument(_ plugintypes.RenderContext, doc *goquery.Document) {
-	if p.app == nil || p.app.AssetHash("aitldr.css") == "" {
-		return
-	}
-
-	// Check if page has AI TLDR, then add the custom CSS
-	doc.Find(".aitldr").First().Each(func(_ int, _ *goquery.Selection) {
-		buf := bufferpool.Get()
-		defer bufferpool.Put(buf)
-		hb := htmlbuilder.NewHTMLBuilder(buf)
-		hb.WriteElementOpen("link", "rel", "stylesheet", "href", p.app.AssetPath("aitldr.css"))
-		doc.Find("head").AppendHtml(buf.String())
-	})
 }
 
 type apiMessage struct {

@@ -86,6 +86,7 @@ func (a *goBlog) renderBase(hb *htmlbuilder.HTMLBuilder, rd *renderData, title, 
 		rd.renderTitleTag(hb, "")
 	}
 	a.renderHeadLinks(hb, rd)
+	a.renderHeadPlugins(hb, rd)
 	a.renderHeader(hb, rd, settings)
 	if main != nil {
 		main(hb)
@@ -148,6 +149,26 @@ func (a *goBlog) renderHeadLinks(out *htmlbuilder.HTMLBuilder, rd *renderData) {
 	hb.WriteElementOpen("link", "rel", "apple-touch-icon", "href", profileImagePathForHash(profileImageFormatPNG, 180, hash))
 	rd.Blog.renderCache.headLinks.Store(&renderedHeadLinks{title: renderedBlogTitle, imageHash: hash, html: links.String()})
 	out.WriteUnescaped(links.String())
+}
+
+func (a *goBlog) renderHeadPlugins(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
+	for i, plugin := range a.getPlugins(pluginUIHeadType) {
+		if filter, ok := plugin.(plugintypes.UIFilter); ok {
+			should, filterOK := a.callUIFilter(pluginUIHeadType, i, filter, rd.prc)
+			if !filterOK || !should {
+				continue
+			}
+		}
+		buf := builderpool.Get()
+		_, ok := callPluginValue(a, pluginUIHeadType, i, func() bool {
+			plugin.(plugintypes.UIHead).RenderHead(rd.prc, buf)
+			return true
+		})
+		if ok && buf.Len() > 0 {
+			hb.WriteUnescaped(buf.String())
+		}
+		builderpool.Put(buf)
+	}
 }
 
 func (a *goBlog) renderAnnouncement(source string) string {

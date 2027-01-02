@@ -3,10 +3,9 @@ package snow
 
 import (
 	"fmt"
+	"io"
 	"strings"
 
-	"github.com/PuerkitoBio/goquery"
-	"go.goblog.app/app/pkgs/bufferpool"
 	"go.goblog.app/app/pkgs/htmlbuilder"
 	"go.goblog.app/app/pkgs/plugintypes"
 )
@@ -16,7 +15,7 @@ type plugin struct {
 }
 
 // GetPlugin returns the snow plugin instance.
-func GetPlugin() (plugintypes.SetApp, plugintypes.AssetInitializer, plugintypes.UI2) {
+func GetPlugin() (plugintypes.SetApp, plugintypes.AssetInitializer, plugintypes.UIHead) {
 	p := &plugin{}
 	return p, p, p
 }
@@ -39,21 +38,15 @@ func (p *plugin) InitAssets() {
 	}
 }
 
-func (p *plugin) RenderWithDocument(_ plugintypes.RenderContext, doc *goquery.Document) {
+func (p *plugin) RenderHead(_ plugintypes.RenderContext, out io.Writer) {
 	if p.app == nil || p.app.AssetHash("snow.css") == "" || p.app.AssetHash("snow.js") == "" {
 		return
 	}
 
-	bufCSS, bufJs := bufferpool.Get(), bufferpool.Get()
-	defer bufferpool.Put(bufCSS, bufJs)
-	hbCSS, hbJs := htmlbuilder.NewHTMLBuilder(bufCSS), htmlbuilder.NewHTMLBuilder(bufJs)
-
-	hbCSS.WriteElementOpen("link", "rel", "stylesheet", "href", p.app.AssetPath("snow.css"))
-	doc.Find("head").AppendHtml(bufCSS.String())
-
-	hbJs.WriteElementOpen("script", "src", p.app.AssetPath("snow.js"), "integrity", p.app.AssetHash("snow.js"), "defer", "")
-	hbJs.WriteElementClose("script")
-	doc.Find("main").AppendHtml(bufJs.String())
+	hb := htmlbuilder.NewHTMLBuilder(out)
+	hb.WriteElementOpen("link", "rel", "stylesheet", "href", p.app.AssetPath("snow.css"))
+	hb.WriteElementOpen("script", "src", p.app.AssetPath("snow.js"), "integrity", p.app.AssetHash("snow.js"), "defer", "")
+	hb.WriteElementClose("script")
 }
 
 // Copy as strings, because plugin sources are loaded at runtime without a build step

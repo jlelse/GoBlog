@@ -44,6 +44,7 @@ func init() {
 			"UI2":               reflect.TypeOf((*q.UI2)(nil)).Elem(),
 			"UIFilter":          reflect.TypeOf((*q.UIFilter)(nil)).Elem(),
 			"UIFooter":          reflect.TypeOf((*q.UIFooter)(nil)).Elem(),
+			"UIHead":            reflect.TypeOf((*q.UIHead)(nil)).Elem(),
 			"UIImgAttributes":   reflect.TypeOf((*q.UIImgAttributes)(nil)).Elem(),
 			"UIPost":            reflect.TypeOf((*q.UIPost)(nil)).Elem(),
 			"UIPostContent":     reflect.TypeOf((*q.UIPostContent)(nil)).Elem(),

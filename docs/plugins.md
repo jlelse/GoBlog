@@ -30,7 +30,7 @@ plugins:
 
 **Path:** `embedded:customcss` | **Import:** `customcss`
 
-Add custom CSS to every HTML page. The CSS file is minified and appended to the HTML head.
+Add custom CSS to every HTML page. The CSS file is minified and linked in the HTML head without requiring full-document DOM processing.
 
 ```yaml
 plugins:
@@ -331,12 +331,13 @@ Plugins can implement multiple interfaces:
 - **Middleware** - HTTP middleware with priority
 - **UI** - Modify rendered HTML (stream-based)
 - **UI2** - Modify rendered HTML (DOM-based with goquery)
+- **UIHead** - Add HTML to the document head directly without parsing the document (for example stylesheet links or deferred scripts)
 - **UIImgAttributes** - Modify alt/title attributes on `<img>` elements
 - **UISummary** - Modify post summaries on index pages
 - **UIPost** - Modify post HTML on post pages
 - **UIPostContent** - Modify post content HTML (all outputs)
 - **UIFooter** - Modify footer HTML
-- **UIFilter** - Optional interface for UI plugins (`UI`, `UI2`, `UISummary`, `UIPost`, `UIFooter`) to skip rendering for specific paths or render contexts
+- **UIFilter** - Optional interface for UI plugins (`UI`, `UI2`, `UIHead`, `UISummary`, `UIPost`, `UIFooter`) to skip rendering for specific paths or render contexts
 - **PostCreatedHook** - React to post creation
 - **PostUpdatedHook** - React to post updates
 - **PostDeletedHook** - React to post deletion
@@ -350,7 +351,7 @@ func (p *plugin) ShouldRender(rc plugintypes.RenderContext) bool {
 }
 ```
 
-The filter also has access to the blog name, full URL, request path, and current post on single-post pages through the `RenderContext`, so it can target specific blogs, pages, or posts without extra database lookups. This is especially useful for `UI2`/`UISummary`/`UIPost`/`UIFooter` plugins, which otherwise would cause GoBlog to parse every rendered HTML page with goquery.
+The filter also has access to the blog name, full URL, request path, and current post on single-post pages through the `RenderContext`, so it can target specific blogs, pages, or posts without extra database lookups. This is especially useful for `UI2`/`UISummary`/`UIPost`/`UIFooter` plugins, which otherwise would cause GoBlog to parse rendered HTML with goquery. `UIHead` plugins run without DOM parsing and can be filtered in the same way.
 
 Editor-only plugins can additionally type-assert `plugintypes.EditorPageContext` and use `IsEditorPage()` in `ShouldRender`. This explicitly identifies editor rendering without parsing the HTML or relying on URL suffixes, which can also match ordinary posts.
 

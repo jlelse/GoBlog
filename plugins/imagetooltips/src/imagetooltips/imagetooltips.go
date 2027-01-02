@@ -3,10 +3,9 @@ package imagetooltips
 
 import (
 	"fmt"
+	"io"
 	"strings"
 
-	"github.com/PuerkitoBio/goquery"
-	"go.goblog.app/app/pkgs/bufferpool"
 	"go.goblog.app/app/pkgs/htmlbuilder"
 	"go.goblog.app/app/pkgs/plugintypes"
 )
@@ -16,7 +15,7 @@ type plugin struct {
 }
 
 // GetPlugin returns the imagetooltips plugin instance.
-func GetPlugin() (plugintypes.SetApp, plugintypes.AssetInitializer, plugintypes.UI2) {
+func GetPlugin() (plugintypes.SetApp, plugintypes.AssetInitializer, plugintypes.UIHead) {
 	p := &plugin{}
 	return p, p, p
 }
@@ -35,18 +34,14 @@ func (p *plugin) InitAssets() {
 	}
 }
 
-func (p *plugin) RenderWithDocument(_ plugintypes.RenderContext, doc *goquery.Document) {
+func (p *plugin) RenderHead(_ plugintypes.RenderContext, out io.Writer) {
 	if p.app == nil || p.app.AssetHash("imagetooltips.js") == "" {
 		return
 	}
 
-	bufJs := bufferpool.Get()
-	defer bufferpool.Put(bufJs)
-	hbJs := htmlbuilder.NewHTMLBuilder(bufJs)
-
-	hbJs.WriteElementOpen("script", "src", p.app.AssetPath("imagetooltips.js"), "integrity", p.app.AssetHash("imagetooltips.js"), "defer", "")
-	hbJs.WriteElementClose("script")
-	doc.Find("main").AppendHtml(bufJs.String())
+	hb := htmlbuilder.NewHTMLBuilder(out)
+	hb.WriteElementOpen("script", "src", p.app.AssetPath("imagetooltips.js"), "integrity", p.app.AssetHash("imagetooltips.js"), "defer", "")
+	hb.WriteElementClose("script")
 }
 
 // Copy as strings, because plugin sources are loaded at runtime without a build step

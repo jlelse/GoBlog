@@ -50,6 +50,14 @@ type UI2 interface {
 	RenderWithDocument(renderContext RenderContext, doc *goquery.Document)
 }
 
+// UIHead plugins get called when rendering the HTML head and can write
+// additional elements directly without parsing the full document.
+type UIHead interface {
+	// The renderContext provides information such as the path of the request or the blog name.
+	// RenderHead writes HTML into the document head.
+	RenderHead(renderContext RenderContext, out io.Writer)
+}
+
 // UISummary plugins get called when rendering the summary on indexes for a post.
 type UISummary interface {
 	// The renderContext provides information such as the path of the request or the blog name.
@@ -82,7 +90,7 @@ type UIFooter interface {
 }
 
 // UIFilter lets UI plugins restrict which render contexts they run for.
-// It is optional and can be implemented in addition to UI, UI2, UISummary, UIPost or UIFooter.
+// It is optional and can be implemented in addition to UI, UI2, UIHead, UISummary, UIPost or UIFooter.
 type UIFilter interface {
 	// ShouldRender is called with the current render context before the plugin's UI hooks run.
 	// Returning false skips the plugin for this render.

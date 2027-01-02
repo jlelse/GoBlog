@@ -44,10 +44,11 @@ func GetPlugin() (
 	plugintypes.UIImgAttributes,
 	plugintypes.UI,
 	plugintypes.UI2,
+	plugintypes.UIHead,
 	plugintypes.Routes,
 ) {
 	p := &plugin{}
-	return p, p, p, p, p, p, p, p, p
+	return p, p, p, p, p, p, p, p, p, p
 }
 
 func (p *plugin) SetApp(plugintypes.App) {
@@ -80,6 +81,11 @@ func (p *plugin) Render(plugintypes.RenderContext, io.Reader, io.Writer) {
 
 func (p *plugin) RenderWithDocument(plugintypes.RenderContext, *goquery.Document) {
 	panic("ui2 panic")
+}
+
+func (p *plugin) RenderHead(_ plugintypes.RenderContext, out io.Writer) {
+	_, _ = out.Write([]byte("<link rel=head-panic-partial>"))
+	panic("ui head panic")
 }
 
 func (p *plugin) Routes() []plugintypes.Route {
@@ -126,6 +132,7 @@ func (p *plugin) Routes() []plugintypes.Route {
 		app.getAppRouter().ServeHTTP(rr, req)
 		assert.Equal(t, http.StatusOK, rr.Code)
 		assert.NotEmpty(t, rr.Body.String())
+		assert.NotContains(t, rr.Body.String(), "head-panic-partial")
 	})
 
 	t.Run("RouteHandler", func(t *testing.T) {

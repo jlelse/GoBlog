@@ -188,14 +188,15 @@ func TestEmbeddedPluginImageTooltipsAndCustomCSS(t *testing.T) {
 	require.NoError(t, app.initTemplateAssets())
 	require.NotEmpty(t, app.AssetHash("imagetooltips.js"))
 	require.NotEmpty(t, app.AssetHash("plugincustomcss.css"))
+	assert.Len(t, app.getPlugins(pluginUIHeadType), 2)
+	assert.Empty(t, app.getPlugins(pluginUI2Type))
 	assetVersion := app.assetVersion.Load()
 
 	req := httptest.NewRequest(http.MethodGet, "/p/img", nil)
 	rr := httptest.NewRecorder()
 
-	app.render(rr, req, func(hb *htmlbuilder.HTMLBuilder, _ *renderData) {
-		hb.WriteElementOpen("head")
-		hb.WriteElementClose("head")
+	app.render(rr, req, func(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
+		app.renderHeadPlugins(hb, rd)
 		hb.WriteElementOpen("main")
 		hb.WriteElementOpen("div", "class", "e-content")
 		hb.WriteElementOpen("a", "href", "#")
@@ -209,10 +210,57 @@ func TestEmbeddedPluginImageTooltipsAndCustomCSS(t *testing.T) {
 	})
 
 	body := rr.Body.String()
-	assert.NotContains(t, body, "<a href=\"#\"><img") // anchor removed
+	assert.Contains(t, body, app.AssetPath("plugincustomcss.css"))
+	assert.Contains(t, body, app.AssetPath("imagetooltips.js"))
+	assert.Contains(t, body, app.AssetHash("imagetooltips.js"))
+	assert.Contains(t, body, "image.jpg")
 	assert.Contains(t, app.assetFileNames, "imagetooltips.js")
 	assert.Contains(t, app.assetFileNames, "plugincustomcss.css")
 	assert.Equal(t, assetVersion, app.assetVersion.Load())
+}
+
+func TestUIHeadPluginsRenderInHead(t *testing.T) {
+	cssFile := filepath.Join(t.TempDir(), "custom.css")
+	require.NoError(t, os.WriteFile(cssFile, []byte(".x{color:red;}"), 0o644))
+	app := &goBlog{cfg: createDefaultTestConfig(t)}
+	app.cfg.Plugins = []*configPlugin{
+		{Path: "embedded:customcss", Import: "customcss", Config: map[string]any{"file": cssFile}},
+		{Path: "embedded:snow", Import: "snow"},
+		{Path: "embedded:imagetooltips", Import: "imagetooltips"},
+	}
+	require.NoError(t, app.initConfig(false))
+	require.NoError(t, app.initPlugins())
+	require.NoError(t, app.initTemplateAssets())
+	require.NoError(t, app.initTemplateStrings())
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rr := httptest.NewRecorder()
+	app.render(rr, req, func(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
+		app.renderBase(hb, rd, nil, func(hb *htmlbuilder.HTMLBuilder) {
+			hb.WriteElementOpen("main")
+			hb.WriteTextElement("p", "body content")
+			hb.WriteElementClose("main")
+		})
+	}, &renderData{BlogString: app.cfg.DefaultBlog})
+
+	body := rr.Body.String()
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(body))
+	require.NoError(t, err)
+	head := doc.Find("head")
+	for _, selector := range []string{
+		`link[href="` + app.AssetPath("plugincustomcss.css") + `"]`,
+		`link[href="` + app.AssetPath("snow.css") + `"]`,
+		`script[src="` + app.AssetPath("snow.js") + `"]`,
+		`script[src="` + app.AssetPath("imagetooltips.js") + `"]`,
+	} {
+		assert.Equal(t, 1, head.Find(selector).Length(), selector)
+	}
+	assert.Empty(t, doc.Find("body").Find(`link[href="`+app.AssetPath("plugincustomcss.css")+`"]`).Nodes)
+	cssIndex := strings.Index(body, app.AssetPath("plugincustomcss.css"))
+	headerIndex := strings.Index(body, "<header")
+	require.NotEqual(t, -1, cssIndex)
+	require.NotEqual(t, -1, headerIndex)
+	assert.Less(t, cssIndex, headerIndex)
 }
 
 func TestEmbeddedPluginAssetInitializers(t *testing.T) {
@@ -252,13 +300,14 @@ func TestEmbeddedPluginSnow(t *testing.T) {
 	require.NoError(t, app.initConfig(false))
 	require.NoError(t, app.initPlugins())
 	require.NoError(t, app.initTemplateAssets())
+	assert.Len(t, app.getPlugins(pluginUIHeadType), 1)
+	assert.Empty(t, app.getPlugins(pluginUI2Type))
 	assetVersion := app.assetVersion.Load()
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rr := httptest.NewRecorder()
-	app.render(rr, req, func(hb *htmlbuilder.HTMLBuilder, _ *renderData) {
-		hb.WriteElementOpen("head")
-		hb.WriteElementClose("head")
+	app.render(rr, req, func(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
+		app.renderHeadPlugins(hb, rd)
 		hb.WriteElementOpen("main")
 		hb.WriteElementClose("main")
 	}, &renderData{BlogString: app.cfg.DefaultBlog})
@@ -331,31 +380,31 @@ func TestEmbeddedPluginAitldrFilter(t *testing.T) {
 	postFilter, ok := postPlugins[0].(plugintypes.UIFilter)
 	require.True(t, ok)
 
-	ui2Plugins := app.getPlugins(pluginUI2Type)
-	require.Len(t, ui2Plugins, 1)
-	ui2Filter, ok := ui2Plugins[0].(plugintypes.UIFilter)
+	headPlugins := app.getPlugins(pluginUIHeadType)
+	require.Len(t, headPlugins, 1)
+	headFilter, ok := headPlugins[0].(plugintypes.UIFilter)
 	require.True(t, ok)
+	assert.Empty(t, app.getPlugins(pluginUI2Type))
 
 	noSummary := &post{Parameters: map[string][]string{}}
 	withSummary := &post{Parameters: map[string][]string{"aitldr": {"summary"}}}
 
 	assert.True(t, postFilter.ShouldRender(&pluginRenderContext{loggedIn: true, post: noSummary}))
-	assert.False(t, ui2Filter.ShouldRender(&pluginRenderContext{loggedIn: true, post: noSummary}))
+	assert.False(t, headFilter.ShouldRender(&pluginRenderContext{loggedIn: true, post: noSummary}))
 	assert.False(t, postFilter.ShouldRender(&pluginRenderContext{loggedIn: false, post: noSummary}))
-	assert.False(t, ui2Filter.ShouldRender(&pluginRenderContext{loggedIn: false, post: noSummary}))
+	assert.False(t, headFilter.ShouldRender(&pluginRenderContext{loggedIn: false, post: noSummary}))
 	assert.True(t, postFilter.ShouldRender(&pluginRenderContext{loggedIn: true, post: withSummary}))
-	assert.True(t, ui2Filter.ShouldRender(&pluginRenderContext{loggedIn: true, post: withSummary}))
+	assert.True(t, headFilter.ShouldRender(&pluginRenderContext{loggedIn: true, post: withSummary}))
 	assert.True(t, postFilter.ShouldRender(&pluginRenderContext{loggedIn: false, post: withSummary}))
-	assert.True(t, ui2Filter.ShouldRender(&pluginRenderContext{loggedIn: false, post: withSummary}))
+	assert.True(t, headFilter.ShouldRender(&pluginRenderContext{loggedIn: false, post: withSummary}))
 	assert.False(t, postFilter.ShouldRender(&pluginRenderContext{loggedIn: true}))
-	assert.False(t, ui2Filter.ShouldRender(&pluginRenderContext{loggedIn: true}))
+	assert.False(t, headFilter.ShouldRender(&pluginRenderContext{loggedIn: true}))
 
 	assetVersion := app.assetVersion.Load()
 	req := httptest.NewRequest(http.MethodGet, "/post", nil)
 	rr := httptest.NewRecorder()
-	app.render(rr, req, func(hb *htmlbuilder.HTMLBuilder, _ *renderData) {
-		hb.WriteElementOpen("head")
-		hb.WriteElementClose("head")
+	app.render(rr, req, func(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
+		app.renderHeadPlugins(hb, rd)
 		hb.WriteElementOpen("main")
 		hb.WriteElementOpen("div", "class", "aitldr")
 		hb.WriteElementClose("div")
@@ -363,6 +412,15 @@ func TestEmbeddedPluginAitldrFilter(t *testing.T) {
 	}, &renderData{BlogString: app.cfg.DefaultBlog, Data: withSummary})
 	assert.Equal(t, assetVersion, app.assetVersion.Load())
 	assert.Contains(t, rr.Body.String(), app.AssetPath("aitldr.css"))
+
+	reqNoSummary := httptest.NewRequest(http.MethodGet, "/post", nil)
+	rrNoSummary := httptest.NewRecorder()
+	app.render(rrNoSummary, reqNoSummary, func(hb *htmlbuilder.HTMLBuilder, rd *renderData) {
+		app.renderHeadPlugins(hb, rd)
+		hb.WriteElementOpen("main")
+		hb.WriteElementClose("main")
+	}, &renderData{BlogString: app.cfg.DefaultBlog, Data: noSummary})
+	assert.NotContains(t, rrNoSummary.Body.String(), app.AssetPath("aitldr.css"))
 }
 
 func TestEmbeddedPluginSocialSpec(t *testing.T) {

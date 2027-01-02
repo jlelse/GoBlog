@@ -31,6 +31,7 @@ const (
 	pluginEditorType           = "editor"
 	pluginUIType               = "ui"
 	pluginUI2Type              = "ui2"
+	pluginUIHeadType           = "uihead"
 	pluginExecType             = "exec"
 	pluginMiddlewareType       = "middleware"
 	pluginUISummaryType        = "uisummary"
@@ -59,6 +60,7 @@ func (a *goBlog) initPlugins() error {
 			pluginEditorType:           reflect.TypeFor[plugintypes.Editor](),
 			pluginUIType:               reflect.TypeFor[plugintypes.UI](),
 			pluginUI2Type:              reflect.TypeFor[plugintypes.UI2](),
+			pluginUIHeadType:           reflect.TypeFor[plugintypes.UIHead](),
 			pluginExecType:             reflect.TypeFor[plugintypes.Exec](),
 			pluginMiddlewareType:       reflect.TypeFor[plugintypes.Middleware](),
 			pluginUISummaryType:        reflect.TypeFor[plugintypes.UISummary](),

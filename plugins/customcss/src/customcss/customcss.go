@@ -3,10 +3,9 @@ package customcss
 
 import (
 	"fmt"
+	"io"
 	"os"
 
-	"github.com/PuerkitoBio/goquery"
-	"go.goblog.app/app/pkgs/bufferpool"
 	"go.goblog.app/app/pkgs/htmlbuilder"
 	"go.goblog.app/app/pkgs/plugintypes"
 )
@@ -18,7 +17,7 @@ type plugin struct {
 }
 
 // GetPlugin returns the customcss plugin instance.
-func GetPlugin() (plugintypes.SetConfig, plugintypes.SetApp, plugintypes.AssetInitializer, plugintypes.UI2) {
+func GetPlugin() (plugintypes.SetConfig, plugintypes.SetApp, plugintypes.AssetInitializer, plugintypes.UIHead) {
 	p := &plugin{}
 	return p, p, p, p
 }
@@ -54,16 +53,11 @@ func (p *plugin) InitAssets() {
 	fmt.Println("Custom CSS compiled")
 }
 
-func (p *plugin) RenderWithDocument(_ plugintypes.RenderContext, doc *goquery.Document) {
+func (p *plugin) RenderHead(_ plugintypes.RenderContext, out io.Writer) {
 	if p.app == nil || p.customCSS == "" || p.app.AssetHash("plugincustomcss.css") == "" {
 		return
 	}
 
-	buf := bufferpool.Get()
-	defer bufferpool.Put(buf)
-	hb := htmlbuilder.NewHTMLBuilder(buf)
-
+	hb := htmlbuilder.NewHTMLBuilder(out)
 	hb.WriteElementOpen("link", "rel", "stylesheet", "href", p.app.AssetPath("plugincustomcss.css"))
-
-	doc.Find("head").AppendHtml(buf.String())
 }
